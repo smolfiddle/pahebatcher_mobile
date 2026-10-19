@@ -1,0 +1,1133 @@
+# TECHNICAL SPECIFICATION
+
+## PaheBatcher Mobile — Flutter Android Port
+
+---
+
+### PART 0 — DOCUMENT CONTROL
+
+| Field                  | Value                                                                                   |
+| :--------------------- | :-------------------------------------------------------------------------------------- |
+| **Document ID**        | PBM-SPEC-001                                                                            |
+| **Title**              | PaheBatcher Mobile — Technical Specification                                            |
+| **Version**            | 1.0 (Draft for implementation)                                                          |
+| **Status**             | Approved for Phase 1                                                                    |
+| **Target Platform**    | Android 14 (API 34), minSdk 24, compileSdk 35                                           |
+| **Framework**          | Flutter 3.24+ / Dart 3.5+                                                               |
+| **Upstream Reference** | `smolfiddle/pahebatcher` (Python 3.11+)                                                 |
+| **Brand Asset**        | `assets/logo/colored_logo.svg`, `assets/logo/pahebatcher.svg` (credit: u/HellHarbinger) |
+| **Classification**     | Internal — Engineering                                                                  |
+
+**Revision History**
+
+| Version | Date | Author       | Change                                  |
+| :------ | :--- | :----------- | :-------------------------------------- |
+| 0.1     | —    | Research     | Dependency discovery, risk sweep        |
+| 0.5     | —    | Research     | HLS engine + Cloudflare strategy locked |
+| 1.0     | —    | Architecture | Full specification                      |
+
+**Normative Language:** This document uses RFC 2119 keywords — **MUST**, **SHALL**, **SHOULD**, **MAY** — with their standard meanings.
+
+---
+
+### PART 1 — INTRODUCTION
+
+#### 1.1 Purpose
+
+This document specifies the complete design, requirements, architecture, and delivery plan for **PaheBatcher Mobile**, a native Android application built with Flutter that reproduces the functionality of the upstream `pahebatcher` command-line tool. It is the authoritative reference for implementation, testing, and acceptance.
+
+#### 1.2 Scope
+
+The specification covers: domain modelling, subsystem design (Cloudflare, HLS engine, foreground service, playback, storage), functional and non-functional requirements, Android platform configuration, UX, testing, release, and risk management. It does **not** cover iOS (explicitly deferred) or the licensing/distribution of copyrighted media.
+
+#### 1.3 Intended Audience
+
+Flutter engineers, Android platform engineers, QA engineers, product owners, and security reviewers.
+
+#### 1.4 Definitions
+
+| Term                   | Definition                                                                                   |
+| :--------------------- | :------------------------------------------------------------------------------------------- |
+| **HLS**                | HTTP Live Streaming — segmented media delivery via `.m3u8` manifests                         |
+| **Segment**            | A single `.ts` (or `.m4s`) media chunk referenced by an HLS manifest                         |
+| **Kwik**               | The video host used by AnimePahe; serves eval-packed JavaScript that resolves to an M3U8 URL |
+| **Clearance**          | The `cf_clearance` cookie issued by Cloudflare upon solving a challenge                      |
+| **Prefetch Pipeline**  | The two-stage concurrency model where stream URL resolution runs ahead of segment download   |
+| **Artifact**           | Any persistent file (segment, manifest, cookie jar, log) that survives process death         |
+| **Isolate**            | Dart's unit of parallelism with its own memory heap                                          |
+| **Foreground Service** | Android service with a persistent notification, protected from process death                 |
+
+#### 1.5 References
+
+- Upstream `pahebatcher` source (Python modules: `downloader.py`, `solver.py`, `extract/*`, `store.py`, `stream.py`, `config_manager.py`)
+- `lm_video_download` — HLS engine package
+- `flutter_foreground_task` — foreground service
+- `media_kit` — playback
+- `flutter_media_store` — MediaStore export
+- `flutter_inappwebview` — WebView + native CookieManager
+- `Pal-droid/Animepahe-API` — scraping reference implementation
+
+---
+
+### PART 2 — PRODUCT OVERVIEW
+
+#### 2.1 Problem Statement
+
+The upstream CLI is desktop-first: it depends on Docker/FlareSolverr for Cloudflare, MPV for playback, and a local filesystem for segment storage. None of these are available or appropriate on Android 14. Mobile users need the same core capability — **batch download with crash-resilient segment recovery and reliable stream playback** — using mobile-native infrastructure.
+
+#### 2.2 Vision
+
+> _"The same reliability guarantees as the CLI, wearing a mobile shell."_
+
+The app shall preserve the three defining traits of upstream:
+
+1. **Segment-level crash recovery** — a download interrupted at 90% resumes from the exact segment, never from zero.
+2. **Concurrent prefetch pipeline** — stream URL resolution runs ahead of downloads, decoupling network latency from throughput.
+3. **Seamless audio-variant switching** — SUB/DUB selection without restarting playback.
+
+#### 2.3 Personas
+
+| Persona            | Description                                 | Key Needs                                                          |
+| :----------------- | :------------------------------------------ | :----------------------------------------------------------------- |
+| **The Binger**     | Downloads entire seasons on Wi-Fi overnight | Batch queue, background reliability, resume after interruption     |
+| **The Streamer**   | Watches immediately without downloading     | Instant playback, quality switching, track selection               |
+| **The Archivist**  | Maintains a library, uses watchlist         | Watchlist automation, export to public storage, session management |
+| **The Power User** | Provides manual cookies, tweaks concurrency | Manual `cf_clearance` entry, advanced settings, debug logs         |
+
+#### 2.4 Key Differentiators vs. Generic Downloaders
+
+- Atomic segment writes with a persistent manifest → **no corrupt partial files**.
+- Two-stage prefetch → **higher throughput** on latency-bound networks.
+- Native Cloudflare challenge handling with manual fallback → **operates where generic tools fail**.
+
+#### 2.5 Success Metrics
+
+| Metric                                                         | Target                                       |
+| :------------------------------------------------------------- | :------------------------------------------- |
+| Download completion rate (interrupted → resumed to completion) | ≥ 99%                                        |
+| Segment loss on process kill                                   | 0 segments (atomic writes)                   |
+| Time-to-first-playback (stream mode)                           | ≤ 8 s on 4G                                  |
+| Crash-free sessions                                            | ≥ 99.5%                                      |
+| Cloudflare clearance success (in-app WebView)                  | ≥ 85% of attempts; 100% with manual fallback |
+
+---
+
+### PART 3 — SCOPE
+
+#### 3.1 In Scope
+
+- Cloudflare challenge solving (WebView) + manual cookie fallback
+- AnimePahe search, episode listing, SUB/DUB discovery
+- Kwik unpacker + M3U8 resolution (Dart port)
+- HLS download engine: parallel segments, AES-128, atomic writes, resume
+- TS → MP4 remux
+- Foreground-service background downloads (Android 14 `dataSync`)
+- Streaming playback with audio-track switching
+- Watchlist automation
+- Session/library management
+- Export to public MediaStore
+- Config persistence
+- Branding (logo, launcher, splash)
+
+#### 3.2 Out of Scope (v1.0)
+
+- iOS
+- In-app torrent/peer sources
+- Account systems or cloud sync
+- Automatic subtitle OCR/translation
+- DRM-protected content
+- Desktop build
+
+#### 3.3 Assumptions
+
+| ID  | Assumption                                                             | Impact if False                                         |
+| :-- | :--------------------------------------------------------------------- | :------------------------------------------------------ |
+| A1  | `lm_video_download` exposes segment-level hooks for atomic writes      | Fork/extend package (medium effort)                     |
+| A2  | AnimePahe's Cloudflare config is solvable by a standard WebView        | Manual fallback becomes primary path                    |
+| A3  | HLS manifests expose multiple audio renditions for SUB/DUB             | Track switching degrades to URL-level variant selection |
+| A4  | `flutter_foreground_task` supports two-way isolate messaging on API 34 | Fallback to platform channel + WorkManager hybrid       |
+
+#### 3.4 Constraints
+
+- **C1** — Android 14 requires `foregroundServiceType="dataSync"` for downloads.
+- **C2** — `cf_clearance` is bound to **IP + User-Agent**; mismatches invalidate it.
+- **C3** — Scoped storage: direct writes to `/sdcard/Download` are restricted; use MediaStore or app sandbox.
+- **C4** — No Docker/FlareSolverr on-device; Cloudflare must be solved via WebView.
+
+#### 3.5 External Dependencies
+
+| Dependency                | Type             | Criticality |
+| :------------------------ | :--------------- | :---------- |
+| AnimePahe (site)          | External service | Critical    |
+| Cloudflare                | External service | Critical    |
+| Kwik (video host)         | External service | Critical    |
+| `lm_video_download`       | Flutter package  | Critical    |
+| `flutter_foreground_task` | Flutter package  | Critical    |
+| `media_kit` + `libmpv`    | Flutter package  | High        |
+| `flutter_inappwebview`    | Flutter package  | Critical    |
+| `flutter_media_store`     | Flutter package  | Medium      |
+
+---
+
+### PART 4 — SYSTEM ARCHITECTURE
+
+#### 4.1 Architectural Principles
+
+1. **Layered isolation** — Presentation → Service → Data → Domain; dependencies point inward.
+2. **Isolate for I/O** — all heavy work (downloads, remux) runs outside the UI isolate.
+3. **Files as source of truth** — task state is persisted as JSON artifacts; the in-memory model is a cache.
+4. **Fail-safe by default** — every network operation has a bounded retry and a terminal error state.
+5. **Never trust the model's self-verification** — gates use independent checks (relevant to any AI-assisted dev).
+
+#### 4.2 High-Level Topology
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│                    PRESENTATION (UI Isolate)                  │
+│  Search · Detail · Downloads · Player · Watchlist · Settings  │
+└───────────────┬──────────────────────────────────────────────┘
+                │ Riverpod providers / Stream subscriptions
+┌───────────────▼──────────────────────────────────────────────┐
+│                       SERVICE LAYER                          │
+│  DownloadService (port) · PlaybackService · NotifyService    │
+└───────┬────────────────────┬───────────────────────┬─────────┘
+        │ Isolate ports      │                      │
+┌───────▼─────────┐  ┌───────▼──────────┐  ┌────────▼────────┐
+│ Foreground      │  │ Playback Isolate │  │ Platform        │
+│ Service Isolate │  │ (media_kit)      │  │ Channels        │
+│ (downloads)     │  │                  │  │ (MediaStore)    │
+└───────┬─────────┘  └───────┬──────────┘  └────────┬────────┘
+        │                    │                      │
+┌───────▼────────────────────▼──────────────────────▼─────────┐
+│                        DATA LAYER                             │
+│  AnimePaheRepository · CloudflareRepository · DownloadRepo   │
+│  ConfigRepository · WatchlistRepository · SessionRepo        │
+└───────────────────────────┬──────────────────────────────────┘
+                            │
+┌───────────────────────────▼──────────────────────────────────┐
+│                       DOMAIN LAYER                            │
+│  Models · Invariants · Policies (retry, naming, remux)       │
+└──────────────────────────────────────────────────────────────┘
+```
+
+#### 4.3 Concurrency & Isolate Model
+
+| Workload                        | Where                               | Rationale                                          |
+| :------------------------------ | :---------------------------------- | :------------------------------------------------- |
+| UI rendering                    | Main isolate                        | Required                                           |
+| HTTP scraping (search/episodes) | Main isolate via `dio` (async)      | Lightweight; avoids port overhead                  |
+| Stream URL resolution (Kwik)    | Main isolate (async)                | CPU-light, network-bound                           |
+| Segment downloading             | **Foreground service isolate**      | Survives app backgrounding; mandated by Android 14 |
+| MP4 remux                       | **Worker isolate** (inside service) | CPU-heavy; must not block                          |
+| Playback                        | **Playback isolate** (`media_kit`)  | libmpv is native; runs off main                    |
+
+#### 4.4 Key Data Flows
+
+**Flow A — Resolve → Download (Prefetch Pipeline)**
+
+```
+User taps "Download Season"
+        │
+        ▼
+DownloadRepository.enqueue(episodes)
+        │
+        ▼
+ForegroundService.start(taskIds)
+        │
+        ├─▶ [Resolver Worker] ──▶ Kwik unpack ──▶ M3U8 URL ──▶ StreamInfo
+        │         │  resolve_ahead buffer (bounded queue, default 3)
+        │         ▼
+        ├─▶ [Download Worker × N] ──▶ fetch segment ──▶ decrypt ──▶ atomic write
+        │         │
+        │         ▼
+        ├─▶ [Assembler] ──▶ remux TS→MP4 ──▶ move to library
+        │
+        ▼
+Progress events → port → UI dashboard
+```
+
+**Flow B — Cloudflare Clearance**
+
+```
+App launch / 403 detected
+        │
+        ▼
+CloudflareRepository.ensureClearance()
+        │
+        ├─ Cookie jar valid? ──▶ yes ──▶ continue
+        │
+        ▼ no
+ChallengeScreen (InAppWebView)
+        │
+        ├─ onLoadStop: URL left challenge path?
+        │        │ yes
+        │        ▼
+        ├─ CookieManager.getCookies(url)
+        ├─ Extract cf_clearance + capture User-Agent
+        ├─ Persist to secure storage
+        └─ Continue original request
+```
+
+---
+
+### PART 5 — DOMAIN MODEL
+
+#### 5.1 Entity Relationship Overview
+
+```
+Anime 1──* Episode
+Episode 1──1 StreamInfo (per audio variant)
+DownloadTask *──1 Episode
+DownloadTask 1──* SegmentRecord
+WatchlistEntry 1──1 Anime
+```
+
+#### 5.2 Core Entities (Target Dart Interfaces)
+
+```dart
+// ---- Identity & metadata ----
+class Anime {
+  final String sessionId;        // AnimePahe internal id
+  final String title;
+  final String? posterUrl;
+  final Uri pageUrl;
+  final int? totalEpisodes;
+  final AudioAvailability audio; // sub | dub | both
+}
+
+class Episode {
+  final String sessionId;
+  final int number;
+  final String title;
+  final Uri pageUrl;
+  final Duration? duration;
+  final DateTime? airedAt;
+}
+
+enum AudioVariant { sub, dub, hardsub }
+
+class StreamInfo {
+  final Uri m3u8Url;
+  final AudioVariant audio;
+  final Map<String, String> headers;   // UA + Referer bound at resolution time
+  final DateTime resolvedAt;
+  final Duration? ttl;                 // CDN token lifetime
+  final List<QualityLevel> qualities;
+}
+
+class QualityLevel {
+  final String label;      // "1080p"
+  final int bandwidth;     // bits/s
+  final Uri playlistUri;   // media playlist
+  final int? width, height;
+}
+
+// ---- Download lifecycle ----
+enum TaskState {
+  queued, resolving, downloading, assembling, completed,
+  paused, failed, cancelled
+}
+
+class DownloadTask {
+  final String taskId;              // UUID
+  final Episode episode;
+  final AudioVariant audio;
+  final String qualityLabel;
+  final TaskState state;
+  final int totalSegments;
+  final int completedSegments;
+  final int failedSegments;
+  final Uri? outputPath;
+  final String? lastError;
+  final DateTime createdAt, updatedAt;
+}
+
+class SegmentRecord {
+  final int index;
+  final Uri sourceUri;
+  final int byteLength;
+  final String checksum;   // sha256 of ciphertext or plaintext
+  final SegmentState state; // pending | done | failed
+}
+```
+
+#### 5.3 Invariants
+
+| ID    | Invariant                                                                                                   |
+| :---- | :---------------------------------------------------------------------------------------------------------- |
+| INV-1 | A `DownloadTask` in `completed` state MUST have `outputPath` pointing to a valid, non-zero-length MP4.      |
+| INV-2 | `completedSegments + failedSegments ≤ totalSegments` at all times.                                          |
+| INV-3 | A segment file in the store MUST be fully written (atomic rename complete) before it is recorded as `done`. |
+| INV-4 | `StreamInfo.headers` MUST include the exact `User-Agent` used during clearance.                             |
+| INV-5 | `cf_clearance` MUST NOT be logged or written to unencrypted logs.                                           |
+
+---
+
+### PART 6 — FUNCTIONAL REQUIREMENTS
+
+Requirements are traceable and testable. Each carries an ID.
+
+#### 6.1 Onboarding & Configuration
+
+| ID     | Requirement                                                                                                                                                                                            |
+| :----- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| FR-1.1 | On first launch, the app SHALL present a brief onboarding explaining the Cloudflare requirement and legal disclaimer.                                                                                  |
+| FR-1.2 | The app SHALL persist configuration to a versioned JSON file in the app documents directory.                                                                                                           |
+| FR-1.3 | Configuration SHALL include: `quality`, `audioLang`, `maxParallel`, `hlsWorkers`, `outputDir`, `keepTemp`, `resolveAhead`, `cacheTtl`, `autoRetry`, `clearanceTtl`, `manualCookie`, `manualUserAgent`. |
+| FR-1.4 | Changing `maxParallel` or `hlsWorkers` SHALL apply to newly queued tasks only (running tasks retain their original settings).                                                                          |
+| FR-1.5 | The app SHALL validate config on load and fall back to defaults for any invalid key, logging the substitution.                                                                                         |
+
+#### 6.2 Cloudflare & Session
+
+| ID     | Requirement                                                                                                          |
+| :----- | :------------------------------------------------------------------------------------------------------------------- |
+| FR-2.1 | When a request returns HTTP 403 or a challenge page, the app SHALL launch the challenge WebView.                     |
+| FR-2.2 | The WebView SHALL capture the `cf_clearance` cookie via native `CookieManager` after the challenge is solved.        |
+| FR-2.3 | The app SHALL capture and store the exact `User-Agent` used in the WebView and reuse it for all subsequent requests. |
+| FR-2.4 | Clearance SHALL be persisted to secure storage and reused until expiry or a 403.                                     |
+| FR-2.5 | The app SHALL provide a settings screen to manually input `cf_clearance` and `User-Agent`.                           |
+| FR-2.6 | Manual values SHALL take precedence over WebView-derived values when both exist.                                     |
+| FR-2.7 | If clearance cannot be obtained, the app SHALL present an actionable error with a link to the manual-entry screen.   |
+
+#### 6.3 Search & Discovery
+
+| ID     | Requirement                                                                                           |
+| :----- | :---------------------------------------------------------------------------------------------------- |
+| FR-3.1 | The app SHALL query AnimePahe search and display results with title, poster, year, and episode count. |
+| FR-3.2 | Search SHALL be debounced (≥ 300 ms) and cancellable.                                                 |
+| FR-3.3 | Results SHALL be cached with a TTL (default 15 min) to reduce requests.                               |
+
+#### 6.4 Episode Browsing
+
+| ID     | Requirement                                                                                       |
+| :----- | :------------------------------------------------------------------------------------------------ |
+| FR-4.1 | Opening an anime SHALL list episodes in descending order by default, with a toggle for ascending. |
+| FR-4.2 | The app SHALL display available audio variants (SUB/DUB) per anime and per episode.               |
+| FR-4.3 | Episode listing SHALL paginate transparently, prefetching the next page on scroll threshold.      |
+| FR-4.4 | Episodes already downloaded SHALL be visually marked with a completed badge.                      |
+
+#### 6.5 Download Orchestration
+
+| ID     | Requirement                                                                                                               |
+| :----- | :------------------------------------------------------------------------------------------------------------------------ |
+| FR-5.1 | Users SHALL be able to queue a single episode, a range, or all episodes.                                                  |
+| FR-5.2 | The orchestrator SHALL run a prefetch resolver ahead of downloaders, bounded by `resolveAhead`.                           |
+| FR-5.3 | `maxParallel` SHALL bound the number of concurrent episode downloaders.                                                   |
+| FR-5.4 | `hlsWorkers` SHALL bound the number of concurrent segment fetches per episode.                                            |
+| FR-5.5 | Failed segments SHALL be retried with exponential backoff (base 1 s, jitter, max 5 attempts) when `autoRetry` is enabled. |
+| FR-5.6 | A task SHALL be cancellable at any time; cancellation SHALL leave the store recoverable.                                  |
+| FR-5.7 | Users SHALL be able to pause and resume a task.                                                                           |
+| FR-5.8 | On process restart, tasks found in `downloading` or `assembling` state SHALL be offered for resume.                       |
+
+#### 6.6 Segment Store & Recovery
+
+| ID     | Requirement                                                                                         |
+| :----- | :-------------------------------------------------------------------------------------------------- |
+| FR-6.1 | Segments SHALL be written to `<task>/seg_XXXXXX.ts.tmp` then atomically renamed to `seg_XXXXXX.ts`. |
+| FR-6.2 | A `manifest.json` per task SHALL record completed segment indices, checksums, and state.            |
+| FR-6.3 | On resume, the engine SHALL download only segments not marked `done` with a matching checksum.      |
+| FR-6.4 | Corrupt segments (checksum mismatch) SHALL be re-downloaded.                                        |
+| FR-6.5 | `keepTemp` SHALL control whether segment files are retained after successful assembly.              |
+
+#### 6.7 Streaming Playback
+
+| ID     | Requirement                                                                                              |
+| :----- | :------------------------------------------------------------------------------------------------------- |
+| FR-7.1 | Users SHALL be able to stream an episode without downloading.                                            |
+| FR-7.2 | The player SHALL enumerate available audio tracks and allow switching mid-playback.                      |
+| FR-7.3 | The player SHALL enumerate quality levels and allow switching.                                           |
+| FR-7.4 | The player SHALL show next/previous episode controls when a queue is active.                             |
+| FR-7.5 | Playback SHALL survive app backgrounding via a foreground playback service (optional but SHOULD).        |
+| FR-7.6 | If the resolved stream URL expires mid-playback, the app SHALL re-resolve and seek to the last position. |
+
+#### 6.8 Watchlist
+
+| ID     | Requirement                                                                                         |
+| :----- | :-------------------------------------------------------------------------------------------------- |
+| FR-8.1 | Users SHALL be able to add an anime to the watchlist.                                               |
+| FR-8.2 | The app SHALL periodically (or on launch) check for new episodes and auto-queue them if configured. |
+| FR-8.3 | The watchlist SHALL remember deleted episodes and not re-download them unless explicitly requested. |
+| FR-8.4 | Watchlist entries SHALL survive anime session-ID rotation via title/URL relinking.                  |
+
+#### 6.9 Library / Sessions
+
+| ID     | Requirement                                                             |
+| :----- | :---------------------------------------------------------------------- |
+| FR-9.1 | The app SHALL list all completed and in-progress download sessions.     |
+| FR-9.2 | Users SHALL be able to resume, delete, or clear-cache a session.        |
+| FR-9.3 | Deleting a session SHALL remove both the MP4 and any retained segments. |
+
+#### 6.10 Notifications
+
+| ID      | Requirement                                                                          |
+| :------ | :----------------------------------------------------------------------------------- |
+| FR-10.1 | The foreground service SHALL show a persistent notification with aggregate progress. |
+| FR-10.2 | The notification SHALL include pause/resume/cancel actions where feasible.           |
+| FR-10.3 | Completion of a task SHALL produce a separate dismissible notification.              |
+| FR-10.4 | The notification icon SHALL be a monochrome silhouette of the brand logo.            |
+
+#### 6.11 Export
+
+| ID      | Requirement                                                                       |
+| :------ | :-------------------------------------------------------------------------------- |
+| FR-11.1 | Users SHALL be able to export a completed MP4 to public `Movies/` via MediaStore. |
+| FR-11.2 | Export SHALL NOT require legacy `WRITE_EXTERNAL_STORAGE` on API 29+.              |
+| FR-11.3 | Export failures SHALL be reported with retry.                                     |
+
+---
+
+### PART 7 — NON-FUNCTIONAL REQUIREMENTS
+
+#### 7.1 Performance
+
+| ID      | Requirement                                                                    |
+| :------ | :----------------------------------------------------------------------------- |
+| NFR-1.1 | UI frame budget: 16 ms; no download/remux work on the main isolate.            |
+| NFR-1.2 | Cold start to interactive: ≤ 2.5 s on mid-tier hardware.                       |
+| NFR-1.3 | Segment throughput: ≥ 8 concurrent fetches per episode without UI degradation. |
+| NFR-1.4 | Remux throughput: ≥ 2× realtime for a 24-minute episode on mid-tier hardware.  |
+
+#### 7.2 Reliability
+
+| ID      | Requirement                                                                                       |
+| :------ | :------------------------------------------------------------------------------------------------ |
+| NFR-2.1 | Zero data loss on process kill: every completed segment SHALL be durable.                         |
+| NFR-2.2 | Network errors SHALL be retried per policy (FR-5.5); terminal errors surfaced with cause.         |
+| NFR-2.3 | The app SHALL recover gracefully from malformed manifests by failing the task with a clear error. |
+
+#### 7.3 Battery & Thermal
+
+| ID      | Requirement                                                                             |
+| :------ | :-------------------------------------------------------------------------------------- |
+| NFR-3.1 | Downloads SHALL respect Doze/App Standby via foreground service.                        |
+| NFR-3.2 | The app SHOULD reduce concurrency when the device is thermally throttled (best-effort). |
+
+#### 7.4 Storage
+
+| ID      | Requirement                                                                      |
+| :------ | :------------------------------------------------------------------------------- |
+| NFR-4.1 | Default download root: app-specific external files directory (no permission).    |
+| NFR-4.2 | The app SHALL estimate required space before queueing and warn on insufficiency. |
+| NFR-4.3 | Temporary segments SHALL be cleaned on task completion unless `keepTemp`.        |
+
+#### 7.5 Security & Privacy
+
+| ID      | Requirement                                                                                |
+| :------ | :----------------------------------------------------------------------------------------- |
+| NFR-5.1 | `cf_clearance` and `User-Agent` SHALL be stored in Android Keystore-backed secure storage. |
+| NFR-5.2 | No analytics or telemetry SHALL be enabled by default.                                     |
+| NFR-5.3 | Debug logs SHALL redact cookie values and auth headers.                                    |
+| NFR-5.4 | WebView SHALL have JavaScript enabled only for the challenge domain; file access disabled. |
+
+#### 7.6 Accessibility & Internationalization
+
+| ID      | Requirement                                                            |
+| :------ | :--------------------------------------------------------------------- |
+| NFR-6.1 | All interactive controls SHALL have semantic labels.                   |
+| NFR-6.2 | Color contrast SHALL meet WCAG AA.                                     |
+| NFR-6.3 | Strings SHALL be externalized for localization; English ships in v1.0. |
+
+#### 7.7 Compatibility
+
+| ID      | Requirement                                                                   |
+| :------ | :---------------------------------------------------------------------------- |
+| NFR-7.1 | minSdk 24; targetSdk 34; compileSdk 35.                                       |
+| NFR-7.2 | SHALL run on Android 14 devices with scoped storage enforced.                 |
+| NFR-7.3 | SHALL support arm64-v8a and armeabi-v7a (libmpv ABI availability permitting). |
+
+---
+
+### PART 8 — SUBSYSTEM DESIGN DEEP DIVES
+
+#### 8.1 Cloudflare Subsystem
+
+**Components**
+
+- `CloudflareRepository` — orchestrates clearance state.
+- `ChallengeScreen` — `InAppWebView` host.
+- `ClearanceStore` — secure persistence.
+- `ManualClearanceForm` — fallback UI.
+
+**State Machine**
+
+```
+UNINITIALIZED ──▶ CHALLENGING ──▶ CLEARED ──▶ (403) ──▶ CHALLENGING
+       │              │
+       └──▶ MANUAL ───┘
+```
+
+**Detection Heuristic**
+
+```dart
+bool isChallengePage(String url, String? html) {
+  final challengeMarkers = [
+    'cdn-cgi/challenge-platform',
+    'cf-chl',
+    'Just a moment',
+    'Checking your browser',
+  ];
+  return challengeMarkers.any((m) =>
+      url.contains(m) || (html?.contains(m) ?? false));
+}
+```
+
+**Cookie Extraction**
+
+```dart
+Future<Clearance> extract(WebUri url) async {
+  final cookies = await CookieManager.instance().getCookies(url: url);
+  final cf = cookies.firstWhere((c) => c.name == 'cf_clearance');
+  final ua = await evaluateUserAgent(); // navigator.userAgent
+  return Clearance(value: cf.value, userAgent: ua, capturedAt: DateTime.now());
+}
+```
+
+**Mandatory Guardrails**
+
+- The `User-Agent` used in `dio` MUST equal the captured WebView UA.
+- Clearance MUST be re-captured on 403, not blindly retried.
+- Manual entry MUST bypass the WebView entirely.
+
+**Risk Note:** Cloudflare challenge pages change. The detection heuristic SHOULD be configurable and the manual fallback is the guaranteed escape hatch.
+
+#### 8.2 HLS Download Engine
+
+**Design Ownership:** `lm_video_download` provides the primitives; `DownloadRepository` wraps and extends it to guarantee upstream's atomic-write semantics.
+
+**Pipeline Stages**
+
+1. **Resolve** — obtain M3U8 URL (via Kwik), parse master → media playlist.
+2. **Plan** — enumerate segments; compute expected count and total size.
+3. **Fetch** — N workers pull segments, decrypt AES-128-CBC.
+4. **Persist** — write `.tmp`, fsync, atomic rename, update manifest.
+5. **Assemble** — concatenate/remux to MP4.
+6. **Finalize** — verify output, move to library, cleanup.
+
+**Atomic Write Contract**
+
+```dart
+Future<void> writeSegment(File target, Uint8List bytes) async {
+  final tmp = File('${target.path}.tmp');
+  final raf = await tmp.open(mode: FileMode.write);
+  try {
+    await raf.writeFrom(bytes);
+    await raf.flush();          // force to disk
+  } finally {
+    await raf.close();
+  }
+  await tmp.rename(target.path); // atomic on same filesystem
+}
+```
+
+**Manifest Schema**
+
+```json
+{
+  "taskId": "uuid",
+  "episode": { "number": 12, "sessionId": "..." },
+  "audio": "sub",
+  "quality": "1080p",
+  "totalSegments": 342,
+  "segments": [
+    { "index": 0, "state": "done", "sha256": "...", "bytes": 481203 },
+    { "index": 1, "state": "done", "sha256": "...", "bytes": 479911 }
+  ],
+  "updatedAt": "2026-01-01T12:00:00Z"
+}
+```
+
+**Resume Algorithm**
+
+```
+load manifest
+for each segment index:
+   if state == done AND file exists AND checksum matches:
+       skip
+   else:
+       enqueue for download
+assemble when all done
+```
+
+**AES-128 Handling**
+
+- Key URI and IV are read from the media playlist (`#EXT-X-KEY`).
+- Key is fetched once per playlist and cached for the task.
+- Decryption uses CBC with PKCS7 padding removal.
+
+#### 8.3 Foreground Service Subsystem
+
+**Declaration (AndroidManifest.xml)**
+
+```xml
+<uses-permission android:name="android.permission.INTERNET"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+<uses-permission android:name="android.permission.WAKE_LOCK"/>
+
+<service
+    android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+    android:foregroundServiceType="dataSync"
+    android:exported="false"/>
+```
+
+**Lifecycle**
+
+```
+App start → init service
+Enqueue → service.start(taskIds)
+Backgrounding → service continues (notification visible)
+Pause → service.pause()
+Resume → service.resume()
+Cancel → service.cancel(taskId)
+All done → service.stop()
+```
+
+**Two-Way Messaging**
+
+- Service → UI: progress snapshots (throttled to 1 Hz), state transitions.
+- UI → Service: pause/resume/cancel commands, config updates.
+
+**Android 15 Note:** `dataSync` has a 6-hour/24-hour cumulative cap on API 35+. Document this; downloads resume when foregrounded. Optional mitigation: `userInitiatedDataTransfer` type if the workload qualifies.
+
+#### 8.4 Playback Subsystem
+
+**Stack:** `media_kit` (libmpv), optional `omni_player` for background playback.
+
+**Track Enumeration**
+
+```dart
+final tracks = player.state.tracks.audio; // List<AudioTrack>
+for (final t in tracks) {
+  // t.id, t.title, t.language
+}
+await player.setAudioTrack(tracks[index]);
+```
+
+**SUB/DUB Strategy**
+
+- Primary: HLS manifest exposes separate audio renditions → switch via `setAudioTrack`.
+- Fallback: if SUB and DUB are separate M3U8 URLs, resolve the target URL and reload the player at the current position.
+
+**URL Expiry Handling**
+
+- Watch for `player.stream.error`.
+- On expiry error: re-run resolution, seek to last known position, resume.
+
+#### 8.5 Storage Subsystem
+
+**Directories**
+
+```
+<appExternalFiles>/pahebatcher/
+├── library/            # completed MP4s
+│   └── <anime>/<ep>.mp4
+├── tasks/              # per-task working dirs
+│   └── <taskId>/
+│       ├── manifest.json
+│       ├── seg_000000.ts
+│       └── ...
+├── cache/              # HTTP/TTL cache
+└── logs/
+```
+
+**Export Path**
+
+- Copy or move MP4 into MediaStore `Movies/PaheBatcher/` using `flutter_media_store`.
+- Preserve original in library unless user opts to move.
+
+#### 8.6 Scraping & Kwik Unpacker
+
+**AnimePahe Flow (parity with upstream)**
+
+1. `GET /anime?q=<query>` → parse result cards.
+2. `GET /anime/<session>/<slug>` → parse episode list (paginated via `?page=`).
+3. `GET /play/<animeSession>/<episodeSession>` → parse `<a>` with `data-src`/`href` to Kwik.
+4. `GET <kwik-url>` → extract eval-packed JS.
+5. Unpack JS (port of the Dean Edwards p.a.c.k.e.r. algorithm) → extract `source`/`m3u8` URL.
+
+**HTML Parsing:** `package:html` with defensive selectors; log raw HTML on parse failure for diagnosis.
+
+**Host Rotation:** Support `.pw`, `.com`, `.org`; probe on failure.
+
+#### 8.7 Config Subsystem
+
+```dart
+class AppConfig {
+  final String quality;         // "1080p"
+  final AudioVariant audio;     // sub|dub
+  final int maxParallel;        // default 2
+  final int hlsWorkers;         // default 8
+  final String outputDir;
+  final bool keepTemp;
+  final int resolveAhead;       // default 3
+  final Duration cacheTtl;      // default 15m
+  final bool autoRetry;
+  final Duration clearanceTtl;  // default 24h
+  final String? manualCookie;
+  final String? manualUserAgent;
+}
+```
+
+Persistence: JSON in `documents/config.json`, schema-versioned, migration hooks.
+
+#### 8.8 Watchlist Subsystem
+
+**Data Model**
+
+```dart
+class WatchlistEntry {
+  final String animeSessionId;
+  final String title;
+  final Uri pageUrl;
+  final Set<int> knownEpisodes;
+  final Set<int> downloadedEpisodes;
+  final Set<int> deletedEpisodes;
+  final bool autoDownload;
+  final DateTime lastChecked;
+}
+```
+
+**Reconciliation:** on app launch and on user pull-to-refresh, fetch episode list, diff against `knownEpisodes`, add new, queue downloads if `autoDownload`. Deleted episodes are tracked separately to prevent re-download loops.
+
+---
+
+### PART 9 — PRESENTATION LAYER
+
+#### 9.1 Navigation Model
+
+Bottom navigation (4 tabs):
+
+1. **Search**
+2. **Downloads**
+3. **Watchlist**
+4. **Settings**
+
+Push routes: Anime Detail, Player, Session Detail, Onboarding, Challenge, Manual Clearance.
+
+#### 9.2 Screen Specifications
+
+| Screen           | Key Elements                                                                 | States                             |
+| :--------------- | :--------------------------------------------------------------------------- | :--------------------------------- |
+| **Search**       | Search bar, result grid (poster, title, meta)                                | idle, loading, empty, error        |
+| **Anime Detail** | Hero poster, synopsis, episode list, SUB/DUB chip, "Download All" CTA        | loading, populated, empty          |
+| **Downloads**    | Active task cards with progress bars, per-task actions (pause/resume/cancel) | empty, active, mixed               |
+| **Player**       | Video surface, track selector, quality selector, next/prev                   | loading, playing, buffering, error |
+| **Watchlist**    | List of tracked anime with last-checked and new-episode badges               | empty, populated                   |
+| **Settings**     | Config form, manual clearance section, debug log viewer                      | —                                  |
+| **Onboarding**   | 3-step explainer + disclaimer                                                | —                                  |
+| **Challenge**    | Full-screen WebView + explanatory header                                     | —                                  |
+
+#### 9.3 Branding
+
+- **Launcher icon:** `flutter_launcher_icons` from `colored_logo.svg` → PNG densities (mdpi–xxxhdpi), plus adaptive icon (foreground + background).
+- **Splash:** `flutter_native_splash` with centered colored logo on themed background.
+- **In-app:** `flutter_svg` renders the logo in the Search app bar (compact) and Settings/About (full).
+- **Notification icon:** monochrome silhouette derived from the logo (24dp, white).
+- **Empty states:** muted logo + copy.
+
+#### 9.4 State Management
+
+- **Riverpod** for provider-based DI and reactive state.
+- Providers: `configProvider`, `clearanceProvider`, `searchProvider`, `animeProvider`, `downloadQueueProvider`, `playerProvider`, `watchlistProvider`.
+- Download progress via `StreamProvider` fed from the service port.
+
+#### 9.5 Error & Empty State Copy
+
+Each screen defines: a title, a one-line cause, and a primary action. Example:
+
+> **Could not load episodes.** The site is asking for a browser check. **[Solve check]** · **[Enter cookie manually]**
+
+---
+
+### PART 10 — ANDROID PLATFORM CONFIGURATION
+
+#### 10.1 Manifest Summary
+
+```xml
+<manifest ...>
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+
+  <application
+      android:name=".MainApplication"
+      android:usesCleartextTraffic="false"
+      android:requestLegacyExternalStorage="false">
+
+    <service
+        android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+        android:foregroundServiceType="dataSync"
+        android:exported="false"/>
+
+    <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+      <meta-data
+          android:name="android.support.FILE_PROVIDER_PATHS"
+          android:resource="@xml/file_paths"/>
+    </provider>
+  </application>
+</manifest>
+```
+
+#### 10.2 Storage Access
+
+- **Primary:** `getExternalStorageDirectory()/pahebatcher/` (no permission).
+- **Export:** `flutter_media_store` → `Movies/PaheBatcher/`.
+- **No** `MANAGE_EXTERNAL_STORAGE` (avoid Play policy friction).
+
+#### 10.3 Notification Permissions
+
+- Request `POST_NOTIFICATIONS` at runtime on API 33+.
+- Foreground service starts regardless (notification is mandatory but visibility may vary).
+
+#### 10.4 Build Configuration
+
+| Setting             | Value                                           |
+| :------------------ | :---------------------------------------------- |
+| `minSdkVersion`     | 24                                              |
+| `targetSdkVersion`  | 34                                              |
+| `compileSdkVersion` | 35                                              |
+| `ndk`               | Required for `media_kit` native libs            |
+| ABIs                | `arm64-v8a`, `armeabi-v7a` (if libmpv supports) |
+
+---
+
+### PART 11 — ERROR HANDLING & RESILIENCE
+
+#### 11.1 Error Taxonomy
+
+| Class             | Example              | Handling                                       |
+| :---------------- | :------------------- | :--------------------------------------------- |
+| `NetworkError`    | timeout, DNS         | Retry with backoff; surface after max attempts |
+| `ChallengeError`  | 403 / challenge page | Trigger clearance flow                         |
+| `ParseError`      | selector mismatch    | Fail task; log HTML snippet                    |
+| `ExtractionError` | Kwik unpack failure  | Retry resolution; fallback host                |
+| `StorageError`    | disk full, IO        | Abort task; free space guidance                |
+| `PlayerError`     | codec/URL expiry     | Re-resolve or surface                          |
+
+#### 11.2 Retry Policy
+
+```
+attempts: 5
+backoff: 1s, 2s, 4s, 8s, 16s (cap 30s)
+jitter: ±20%
+on 4xx (except 403/429): no retry
+on 429: honor Retry-After
+on 403: trigger clearance, single retry
+```
+
+#### 11.3 Circuit Breakers
+
+- **Cloudflare:** 3 consecutive clearance failures → stop automated attempts, present manual path.
+- **Kwik:** 3 consecutive resolution failures for an episode → mark episode failed with cause.
+- **Network:** global offline detection pauses queue; resumes on connectivity.
+
+---
+
+### PART 12 — OBSERVABILITY
+
+| Signal                                     | Destination                   | Retention |
+| :----------------------------------------- | :---------------------------- | :-------- |
+| App logs (info/error)                      | Rotating file (7 days)        | 7 days    |
+| Service logs                               | Same                          | 7 days    |
+| Task metrics (segments, retries, duration) | Local JSON                    | 30 days   |
+| Crash reports                              | Opt-in only (none by default) | —         |
+
+**Debug Console:** Settings → "Diagnostics" exposes log viewer, config dump (redacted), and a "copy debug bundle" action.
+
+---
+
+### PART 13 — SECURITY & PRIVACY
+
+- Clearance cookie and UA stored in `flutter_secure_storage` (Keystore-backed).
+- No PII leaves the device except requests to AnimePahe/Kwik.
+- No third-party analytics SDKs.
+- WebView hardened: no file access, no universal access from file URLs, JS only for challenge flow.
+- TLS only; cleartext disabled.
+
+---
+
+### PART 14 — TESTING STRATEGY
+
+#### 14.1 Layers
+
+| Layer        | Tooling                  | Coverage Goal                     |
+| :----------- | :----------------------- | :-------------------------------- |
+| Domain       | `test` (pure Dart)       | 90%                               |
+| Repositories | `test` + `mocktail`      | 80%                               |
+| Widget       | `flutter_test`           | Key screens                       |
+| Integration  | `integration_test`       | End-to-end flows (mocked network) |
+| Device       | Real Android 14 hardware | Smoke + soak                      |
+
+#### 14.2 Critical Test Cases
+
+| ID   | Scenario                                                           |
+| :--- | :----------------------------------------------------------------- |
+| T-1  | Kill process mid-download → resume downloads only missing segments |
+| T-2  | Corrupt segment → checksum mismatch → re-download                  |
+| T-3  | 403 → challenge → cookie captured → retried request succeeds       |
+| T-4  | Manual cookie entry bypasses WebView                               |
+| T-5  | UA mismatch causes failure (negative test proving the guard)       |
+| T-6  | AES-128 decryption matches known vector                            |
+| T-7  | Remux produces playable MP4 (ffprobe validation)                   |
+| T-8  | Audio track switch mid-playback                                    |
+| T-9  | Stream URL expiry → re-resolve and continue                        |
+| T-10 | Foreground service survives 30-min backgrounding                   |
+| T-11 | Export to MediaStore visible in Gallery                            |
+| T-12 | Config migration from v0 → v1                                      |
+
+---
+
+### PART 15 — BUILD, RELEASE, DISTRIBUTION
+
+| Item         | Decision                                                                |
+| :----------- | :---------------------------------------------------------------------- |
+| Flavors      | `dev`, `prod`                                                           |
+| Signing      | CI-managed keystore; secrets in vault                                   |
+| CI           | GitHub Actions: analyze → test → build → artifact                       |
+| Versioning   | Semantic `MAJOR.MINOR.PATCH+BUILD`                                      |
+| Distribution | Direct APK/AAB; F-Droid-compatible (no proprietary blobs beyond libmpv) |
+| Play Store   | **Deferred** — content-policy risk given third-party media              |
+
+---
+
+### PART 16 — RISK REGISTER
+
+| ID  | Risk                                        | Likelihood | Impact   | Mitigation                                                                | Owner   |
+| :-- | :------------------------------------------ | :--------- | :------- | :------------------------------------------------------------------------ | :------ |
+| R1  | `lm_video_download` lacks true atomic write | Medium     | High     | Fork storage layer; implement contract in §8.2                            | Eng     |
+| R2  | Cloudflare blocks WebView solver            | High       | Critical | Manual cookie fallback (mandatory); UA binding                            | Eng     |
+| R3  | Android 15 `dataSync` 6h cap                | Medium     | Medium   | Document; auto-resume on foreground; evaluate `userInitiatedDataTransfer` | Eng     |
+| R4  | `media_kit` HLS track-switch bugs           | Medium     | Medium   | Fallback to URL-level variant switching                                   | Eng     |
+| R5  | libmpv ABI gaps on older devices            | Low        | Medium   | Restrict to arm64 if needed                                               | Eng     |
+| R6  | AnimePahe DOM changes break scraping        | High       | High     | Defensive parsing; remote-configurable selectors                          | Eng     |
+| R7  | Legal/policy exposure                       | Medium     | High     | Disclaimer; no bundled content; direct distribution                       | Product |
+| R8  | Kwik JS packer changes                      | Medium     | High     | Ported unpacker + tests against known vectors; fallback host rotation     | Eng     |
+
+---
+
+### PART 17 — DECISION LOG (ADR SUMMARY)
+
+| ADR    | Decision                                        | Rationale                                                 |
+| :----- | :---------------------------------------------- | :-------------------------------------------------------- |
+| ADR-01 | Use `lm_video_download` as HLS foundation       | Matches upstream feature set; pure Dart; remux in isolate |
+| ADR-02 | `flutter_inappwebview` over `cloudflare_bypass` | Mature; native CookieManager; full control                |
+| ADR-03 | `flutter_foreground_task` with `dataSync`       | Explicit Android 14 compliance; two-way messaging         |
+| ADR-04 | `media_kit` for playback                        | libmpv parity with upstream MPV; track switching          |
+| ADR-05 | App sandbox primary storage + MediaStore export | Avoids permissions and Play policy friction               |
+| ADR-06 | Riverpod for state                              | Testable, compile-safe DI                                 |
+| ADR-07 | Manual clearance fallback is mandatory          | Upstream documents it; guarantees operability             |
+| ADR-08 | No analytics by default                         | Privacy; reduces attack surface                           |
+
+---
+
+### PART 18 — ROADMAP & MILESTONES
+
+| Phase                         | Weeks | Deliverable                                                      | Exit Criteria                                   |
+| :---------------------------- | :---- | :--------------------------------------------------------------- | :---------------------------------------------- |
+| **P0 — Spike**                | 1–2   | Verify `lm_video_download` atomic writes; Cloudflare WebView PoC | Both risks R1/R2 resolved with evidence         |
+| **P1 — Foundation**           | 3–4   | Project skeleton, branding, config, navigation                   | App runs; logo/splash correct; settings persist |
+| **P2 — Scraping & Clearance** | 5–6   | `AnimePaheRepository`, `CloudflareRepository`, challenge flow    | Search + episode listing work end-to-end        |
+| **P3 — Download Engine**      | 7–8   | `DownloadRepository`, foreground service, manifest/resume        | T-1, T-2, T-10 pass                             |
+| **P4 — Playback**             | 9–10  | `PlaybackService`, player UI, track switching                    | T-8, T-9 pass                                   |
+| **P5 — Watchlist & Library**  | 11–12 | Watchlist reconciliation, session management, export             | T-11 passes                                     |
+| **P6 — Hardening**            | 13–14 | Error polish, accessibility, performance, soak tests             | All NFRs met; crash-free ≥ 99.5%                |
+
+---
+
+### PART 19 — APPENDICES
+
+#### A. Dependency Manifest
+
+| Package                   | Version | Purpose            |
+| :------------------------ | :------ | :----------------- |
+| `flutter`                 | 3.24+   | Framework          |
+| `dio`                     | ^5.x    | HTTP               |
+| `html`                    | ^0.15.x | HTML parsing       |
+| `lm_video_download`       | ^1.0.0  | HLS engine         |
+| `flutter_foreground_task` | ^10.0.0 | Background service |
+| `media_kit`               | ^1.2.x  | Playback           |
+| `media_kit_video`         | ^1.x    | Video rendering    |
+| `flutter_inappwebview`    | ^6.x    | WebView + cookies  |
+| `flutter_media_store`     | ^1.3.x  | MediaStore export  |
+| `flutter_secure_storage`  | ^9.x    | Clearance storage  |
+| `flutter_riverpod`        | ^2.x    | State              |
+| `flutter_svg`             | ^2.x    | Logo               |
+| `flutter_launcher_icons`  | ^0.13.x | Icons              |
+| `flutter_native_splash`   | ^2.x    | Splash             |
+| `uuid`                    | ^4.x    | Task IDs           |
+| `crypto`                  | ^3.x    | SHA-256            |
+| `path_provider`           | ^2.x    | Directories        |
+| `connectivity_plus`       | ^6.x    | Network state      |
+
+#### B. Python → Dart Module Mapping
+
+| Python               | Dart Equivalent                                  |
+| :------------------- | :----------------------------------------------- |
+| `main.py`            | Navigation + `AppBootstrap`                      |
+| `downloader.py`      | `DownloadRepository` + `DownloadService`         |
+| `solver.py`          | `CloudflareRepository`                           |
+| `extract/scanner.py` | `AnimePaheRepository`                            |
+| `extract/kwik.py`    | `KwikExtractor`                                  |
+| `extract/m3u8.py`    | `HlsParser` (inside `lm_video_download` wrapper) |
+| `store.py`           | `SegmentStore`                                   |
+| `stream.py`          | `PlaybackService`                                |
+| `config_manager.py`  | `ConfigRepository`                               |
+| `watchlist.py`       | `WatchlistRepository`                            |
+| `sessions.py`        | `SessionRepository`                              |
+| `cache.py`           | `TtlCache`                                       |
+| `http.py`            | `HttpClient` (dio wrapper)                       |
+| `ui/*`               | Flutter screens                                  |
+
+#### C. Interface Contracts (Owned by Us)
+
+```dart
+abstract class AnimePaheRepository {
+  Future<List<Anime>> search(String query, {CancelToken? cancel});
+  Future<AnimeDetail> fetchAnime(String sessionId);
+  Future<StreamInfo> resolveStream(Episode ep, AudioVariant audio);
+}
+
+abstract class DownloadRepository {
+  Future<DownloadTask> enqueue(Episode ep, AudioVariant audio, {String? quality});
+  Stream<DownloadTask> watchTask(String taskId);
+  Future<void> pause(String taskId);
+  Future<void> resume(String taskId);
+  Future<void> cancel(String taskId);
+}
+
+abstract class CloudflareRepository {
+  Future<Clearance> ensureClearance({bool force = false});
+  Future<void> setManual(String cookie, String userAgent);
+  bool get hasValidClearance;
+}
+```
+
+#### D. Glossary
+
+See §1.4.
+
+#### E. Open Questions
+
+| ID  | Question                                                         | Resolution Owner | Deadline |
+| :-- | :--------------------------------------------------------------- | :--------------- | :------- |
+| Q1  | Does `lm_video_download` expose per-segment write hooks?         | Eng              | P0       |
+| Q2  | Does AnimePahe expose DUB as a separate M3U8 or a rendition?     | Eng              | P2       |
+| Q3  | Is `userInitiatedDataTransfer` appropriate for long downloads?   | Eng              | P3       |
+| Q4  | Does libmpv ship armeabi-v7a for the target `media_kit` version? | Eng              | P1       |
+
+---
+
+### CLOSING STATEMENT
+
+This specification is complete and implementation-ready. It preserves the upstream tool's defining guarantees — **atomic segment durability, prefetch concurrency, and track-switching playback** — while replacing desktop infrastructure with validated Android-native equivalents. The two highest risks (`lm_video_download` atomicity and Cloudflare clearance) are front-loaded into Phase 0 with explicit exit criteria, and every requirement is traceable to a test.
+
+**Next action:** Begin Phase 0 spikes. Do not proceed to Phase 1 until R1 and R2 are resolved with documented evidence.
