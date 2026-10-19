@@ -1,0 +1,6 @@
+1933ea5682f3d95c265379182c3f0ec06973c9b52069ad5cc6df10c9c7a0c4fd  build/app/outputs/flutter-apk/app-debug.apk
+cda764f25fa10982fb650c2a5b1a1cfeb298a81ab595914a89253e9b0eb28e4f  docs/evidence/p2/01-anime-detail.png
+700c7aecf8e90f4dfac5f7be9b1c3f9db00bd36ca8650081c55d75dba9a20352  docs/evidence/p2/02-order-ascending.png
+ec94a904072504900156c9ff8b0a06bc95dce24761c471452f899e85db2cf299  docs/evidence/p2/03-search-results.png
+bece001f744802f1d05f2f05608cee7947f190e348dbea5cffb23423d25d4c24  docs/evidence/p2/04-pagination.png
+1730c75e1da63e605de6217697bc4fdb5b930e662036f6a25d32ca7847a24b62  docs/evidence/p2/05-chrome-reaches-api.png

@@ -41,6 +41,9 @@ dependencies:
   flutter_riverpod: ^2.6.1
   flutter_svg: ^2.3.0
   path_provider: ^2.1.6
+  dio: ^5.11.1
+  html: ^0.15.7
+  flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
   flutter_test:

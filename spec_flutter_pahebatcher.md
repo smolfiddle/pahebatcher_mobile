@@ -588,6 +588,15 @@ Future<Clearance> extract(WebUri url) async {
 - Clearance MUST be re-captured on 403, not blindly retried.
 - Manual entry MUST bypass the WebView entirely.
 
+**Amendment 2026-10-19 (approved):** Device testing showed Cloudflare rejects
+Dart/dio requests with HTTP 403 even with a valid `cf_clearance` and the exact
+WebView User-Agent, while Android WebView/Chrome reach the same API on the same
+device (receipts in `docs/P2_EVIDENCE.md`). Site requests (search, releases,
+play pages) therefore go through `WebViewFetchTransport`, a hidden WebView
+`fetch()` transport sharing the challenge cookie jar. Dio remains the
+transport for Kwik and non-site hosts. The User-Agent guardrail above applies
+to the WebView transport's configured UA.
+
 **Risk Note:** Cloudflare challenge pages change. The detection heuristic SHOULD be configurable and the manual fallback is the guaranteed escape hatch.
 
 #### 8.2 HLS Download Engine

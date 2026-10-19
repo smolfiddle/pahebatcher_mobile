@@ -2,20 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
-const String kTargetUrl = 'https://animepahe.pw/';
+import '../data/http/challenge_detection.dart';
 
-const List<String> kChallengeMarkers = [
-  'cdn-cgi/challenge-platform',
-  'cf-chl',
-  'Just a moment',
-  'Checking your browser',
-];
-
-bool isChallengePage(String url, String? html) {
-  return kChallengeMarkers.any(
-    (marker) => url.contains(marker) || (html?.contains(marker) ?? false),
-  );
-}
+export '../data/http/challenge_detection.dart'
+    show kChallengeMarkers, kTargetUrl, isChallengePage;
 
 class ClearanceSnapshot {
   const ClearanceSnapshot({

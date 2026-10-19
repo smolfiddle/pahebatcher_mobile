@@ -55,7 +55,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('onboarding-skip')));
     await tester.pumpAndSettle();
 
-    expect(find.text('Search AnimePahe'), findsOneWidget);
+    expect(find.text('Search AnimePahe'), findsWidgets);
     expect(repository.config.onboardingSeen, isTrue);
   });
 

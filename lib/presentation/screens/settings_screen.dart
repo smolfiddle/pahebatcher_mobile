@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/repositories/clearance_store.dart';
 import '../../domain/models/app_config.dart';
 import '../../poc/clearance_poc_screen.dart';
 import '../providers/config_providers.dart';
+import '../providers/network_providers.dart';
 import '../widgets/app_logo.dart';
+import 'manual_clearance_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -167,14 +170,7 @@ class _SettingsBody extends ConsumerWidget {
           ),
         ),
         const _SectionHeader('Cloudflare clearance'),
-        const ListTile(
-          leading: Icon(Icons.lock_outline),
-          title: Text('Manual cookie entry'),
-          subtitle: Text(
-            'Manual cf_clearance and User-Agent entry arrives with the '
-            'Cloudflare repository in Phase 2.',
-          ),
-        ),
+        const _ClearanceStatusTile(),
         const _SectionHeader('Storage'),
         ListTile(
           leading: const Icon(Icons.folder_outlined),
@@ -235,6 +231,61 @@ class _SettingsBody extends ConsumerWidget {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('Redacted config copied')));
+  }
+}
+
+class _ClearanceStatusTile extends ConsumerStatefulWidget {
+  const _ClearanceStatusTile();
+
+  @override
+  ConsumerState<_ClearanceStatusTile> createState() =>
+      _ClearanceStatusTileState();
+}
+
+class _ClearanceStatusTileState extends ConsumerState<_ClearanceStatusTile> {
+  Future<Clearance?>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  void _refresh() {
+    _future = ref.read(cloudflareRepositoryProvider).current(force: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder(
+      future: _future,
+      builder: (context, snapshot) {
+        final clearance = snapshot.data;
+        return ListTile(
+          key: const ValueKey('settings-manual-clearance'),
+          leading: Icon(
+            clearance == null ? Icons.lock_outline : Icons.lock,
+            color: clearance == null ? null : Colors.green,
+          ),
+          title: const Text('Manual cookie entry'),
+          subtitle: Text(
+            clearance == null
+                ? 'No stored clearance. The app asks when the site requires it.'
+                : '${clearance.manual ? 'Manual' : 'Captured'} cookie stored '
+                      '${clearance.capturedAt.toLocal().toString().substring(0, 16)}',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            await Navigator.of(context).push<bool>(
+              MaterialPageRoute(
+                builder: (context) => const ManualClearanceScreen(),
+              ),
+            );
+            if (mounted) setState(_refresh);
+          },
+        );
+      },
+    );
   }
 }
 

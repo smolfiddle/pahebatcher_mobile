@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'presentation/providers/config_providers.dart';
+import 'presentation/providers/network_providers.dart';
 import 'presentation/screens/onboarding_screen.dart';
 import 'presentation/shell/home_shell.dart';
 import 'presentation/widgets/app_logo.dart';
@@ -28,6 +29,7 @@ class _AppRoot extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final config = ref.watch(configControllerProvider);
+    ref.watch(clearanceBootstrapProvider);
     return config.when(
       data: (value) =>
           value.onboardingSeen ? const HomeShell() : const OnboardingScreen(),

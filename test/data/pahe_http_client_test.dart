@@ -1,0 +1,210 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pahebatcher/data/http/pahe_http_client.dart';
+import 'package:pahebatcher/data/repositories/clearance_store.dart';
+import 'package:pahebatcher/data/repositories/cloudflare_repository.dart';
+import 'package:pahebatcher/domain/errors.dart';
+
+class FakeClearanceStore implements ClearanceStore {
+  Clearance? stored;
+
+  @override
+  Future<Clearance?> read() async => stored;
+
+  @override
+  Future<void> write(Clearance clearance) async {
+    stored = clearance;
+  }
+
+  @override
+  Future<void> clear() async {
+    stored = null;
+  }
+}
+
+class FakeAdapter implements HttpClientAdapter {
+  FakeAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+  final List<RequestOptions> requests = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    requests.add(options);
+    return handler(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+ResponseBody jsonBody(Object data, {int status = 200}) {
+  return ResponseBody.fromString(
+    jsonEncode(data),
+    status,
+    headers: {
+      Headers.contentTypeHeader: ['application/json'],
+    },
+  );
+}
+
+void main() {
+  late FakeClearanceStore store;
+  late KeystoreCloudflareRepository clearance;
+
+  setUp(() async {
+    store = FakeClearanceStore();
+    clearance = KeystoreCloudflareRepository(
+      store: store,
+      clearanceTtl: () => const Duration(hours: 24),
+    );
+    await clearance.saveFromWebView(
+      cookieValue: 'test-cookie-value',
+      userAgent: 'test-user-agent',
+    );
+  });
+
+  PaheHttpClient buildClient(FakeAdapter adapter) {
+    final dio = Dio()..httpClientAdapter = adapter;
+    return PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      retry: const RetryPolicy(attempts: 3, baseDelay: Duration.zero),
+      sleep: (duration) async {},
+    );
+  }
+
+  test('attaches clearance cookie and captured UA', () async {
+    final adapter = FakeAdapter((options) async => jsonBody({'ok': true}));
+    final client = buildClient(adapter);
+
+    await client.getJson(Uri.parse('https://animepahe.pw/api?m=search&q=x'));
+
+    final request = adapter.requests.single;
+    expect(request.headers['User-Agent'], 'test-user-agent');
+    expect(request.headers['Cookie'], 'cf_clearance=test-cookie-value');
+  });
+
+  test('403 invalidates clearance and raises ChallengeRequired', () async {
+    final adapter = FakeAdapter((options) async => jsonBody({}, status: 403));
+    final client = buildClient(adapter);
+
+    await expectLater(
+      client.getText(Uri.parse('https://animepahe.pw/api')),
+      throwsA(isA<ChallengeRequiredException>()),
+    );
+    expect(store.stored, isNull);
+    expect(adapter.requests.length, 1);
+  });
+
+  test('challenge HTML body raises ChallengeRequired', () async {
+    final adapter = FakeAdapter(
+      (options) async => ResponseBody.fromString(
+        '<html><title>Just a moment...</title></html>',
+        200,
+      ),
+    );
+    final client = buildClient(adapter);
+
+    await expectLater(
+      client.getText(Uri.parse('https://animepahe.pw/')),
+      throwsA(isA<ChallengeRequiredException>()),
+    );
+    expect(store.stored, isNull);
+  });
+
+  test('retries 5xx and succeeds without resending cookie twice', () async {
+    var attempt = 0;
+    final adapter = FakeAdapter((options) async {
+      attempt++;
+      if (attempt < 3) {
+        return jsonBody({'error': 'server'}, status: 502);
+      }
+      return jsonBody({'ok': true});
+    });
+    final client = buildClient(adapter);
+
+    final body = await client.getJson(Uri.parse('https://animepahe.pw/api'));
+    expect(body['ok'], isTrue);
+    expect(attempt, 3);
+    expect(store.stored, isNotNull);
+  });
+
+  test('does not retry 404', () async {
+    var attempt = 0;
+    final adapter = FakeAdapter((options) async {
+      attempt++;
+      return jsonBody({}, status: 404);
+    });
+    final client = buildClient(adapter);
+
+    await expectLater(
+      client.getText(Uri.parse('https://animepahe.pw/missing')),
+      throwsA(isA<NetworkException>()),
+    );
+    expect(attempt, 1);
+  });
+
+  test('honors retry-after on 429', () async {
+    var attempt = 0;
+    final slept = <Duration>[];
+    final adapter = FakeAdapter((options) async {
+      attempt++;
+      if (attempt == 1) {
+        return ResponseBody.fromString(
+          '',
+          429,
+          headers: {'retry-after': ['1']},
+        );
+      }
+      return jsonBody({'ok': true});
+    });
+    final dio = Dio()..httpClientAdapter = adapter;
+    final client = PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      retry: const RetryPolicy(attempts: 3, baseDelay: Duration.zero),
+      sleep: (duration) async => slept.add(duration),
+    );
+
+    await client.getJson(Uri.parse('https://animepahe.pw/api'));
+    expect(slept, [const Duration(seconds: 1)]);
+  });
+
+  test('invalid JSON raises ParseException', () async {
+    final adapter = FakeAdapter(
+      (options) async => ResponseBody.fromString('<html>nope</html>', 200),
+    );
+    final client = buildClient(adapter);
+
+    await expectLater(
+      client.getJson(Uri.parse('https://animepahe.pw/api')),
+      throwsA(isA<ParseException>()),
+    );
+  });
+
+  test('custom UA overrides clearance without sending its cookie', () async {
+    final adapter = FakeAdapter((options) async => jsonBody({'ok': true}));
+    final client = buildClient(adapter);
+
+    await client.getText(
+      Uri.parse('https://kwik.si/e/abc'),
+      attachClearance: false,
+      userAgent: 'custom-ua',
+      referer: 'https://animepahe.pw/play/x/y',
+    );
+
+    final request = adapter.requests.single;
+    expect(request.headers['User-Agent'], 'custom-ua');
+    expect(request.headers.containsKey('Cookie'), isFalse);
+    expect(request.headers['Referer'], 'https://animepahe.pw/play/x/y');
+  });
+}

@@ -4,9 +4,12 @@ The specification file `spec_flutter_pahebatcher.md` is the source of truth.
 Read it before any implementation work. If reality contradicts it, stop and
 ask; spec amendments are deliberate and attributed, never silent.
 
-Current stage: Phase 1 foundation complete (app shell, branding, config
-persistence). Evidence: `docs/P0_EVIDENCE.md`, `docs/P1_EVIDENCE.md`. Do not
-start Phase 2 feature work until the P1 exit criteria are accepted.
+Current stage: Phase 2 implementation complete (search, episode listing,
+clearance transport). Evidence: `docs/P0_EVIDENCE.md`, `docs/P1_EVIDENCE.md`,
+`docs/P2_EVIDENCE.md`. The P2 exit criteria are met on the API 36.1 emulator
+and await human acceptance; do not start Phase 3 (download engine) feature
+work until they are accepted. Spec 8.1 carries an approved transport amendment
+(WebView `fetch()` bridge) dated 2026-10-19.
 
 ## Non-negotiables
 
