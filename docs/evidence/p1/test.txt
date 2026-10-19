@@ -1,0 +1,23 @@
+00:00 +0: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart
+00:00 +0: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: detects challenge markers in URL
+00:00 +1: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: detects challenge markers in HTML
+00:00 +2: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: writes segments atomically and records checksums
+00:00 +3: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: writes segments atomically and records checksums
+00:00 +4: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:00 +5: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:00 +6: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:00 +7: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +8: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +9: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +10: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +11: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +12: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +13: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +14: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +15: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +16: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +17: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:01 +18: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:03 +19: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
+00:03 +20: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:04 +21: All tests passed!

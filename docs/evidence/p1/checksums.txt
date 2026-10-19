@@ -1,0 +1,11 @@
+db53b1e0300a815760000007843267073b88a77863b544ccac9f0f85b642c052  docs/evidence/p1/p1-01-onboarding.png
+5e676b9538676b066e88f92fdfea366d2fcd4a665aa1240d3435d3b3d376846d  docs/evidence/p1/p1-02-onboarding-disclaimer.png
+b361d14226dd5adf4fe5ce8ea2c7cbcc235f938a79c19f5b9aaf972a0409f8fc  docs/evidence/p1/p1-03-shell-search.png
+71c23be3144681574a97acf098fa3b911a89bfa1980731f4914caa8ae25fc8ea  docs/evidence/p1/p1-04-settings-default.png
+d2822e795efe36d88286a36c47fdfd7b4baca7ddf81eb2b48e3827b2c566b999  docs/evidence/p1/p1-05-settings-changed.png
+5c6e8bf58a26004db7c84311378cf6fc0d00a33d37bc811cae5e32d3b86aebb5  docs/evidence/p1/p1-06-settings-persisted.png
+ee58df12d50f23d40c54223b624c45bb0c9e4396bacd7f4585b339e9a9957767  docs/evidence/p1/p1-07-tab-downloads.png
+ff99a69a6b6720d4b1d80a115e91e083dd34c0591ef0e118b7fd884b7211ebb6  docs/evidence/p1/p1-08-tab-watchlist.png
+578d87745e67881e4c8fb68c94c0e4623e89fda92d9298261e1ae6279448845f  docs/evidence/p1/p1-09-splash.png
+3bd280c0b89e71f37a9f1cac3ec8ee9265934ad222c19bb0474c7736d220432f  docs/evidence/p1/p1-10-launcher-icon.png
+f3e6770f95650f4d13f3c49d2b5f7992bb8ecc41770b1de2b280d65e992e4270  build/app/outputs/flutter-apk/app-debug.apk

@@ -1,5 +1,5 @@
 name: pahebatcher
-description: "A new Flutter project."
+description: "PaheBatcher Mobile - Flutter Android port of the pahebatcher CLI."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -38,6 +38,9 @@ dependencies:
   lm_video_download: ^1.0.0
   flutter_inappwebview: ^6.1.5
   path: ^1.9.1
+  flutter_riverpod: ^2.6.1
+  flutter_svg: ^2.3.0
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:
@@ -49,6 +52,8 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.7
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -62,6 +67,23 @@ flutter:
   uses-material-design: true
   assets:
     - assets/logo/
+    - assets/branding/
+
+flutter_launcher_icons:
+  android: true
+  image_path: "assets/branding/launcher_full.png"
+  min_sdk_android: 24
+  adaptive_icon_background: "#FCF9F9"
+  adaptive_icon_foreground: "assets/branding/launcher_foreground.png"
+  adaptive_icon_foreground_inset: 0
+
+flutter_native_splash:
+  color: "#FCF9F9"
+  image: assets/branding/splash_logo.png
+  android_12:
+    color: "#FCF9F9"
+    image: assets/branding/splash_logo.png
+  web: false
 
   # To add assets to your application, add an assets section, like this:
   # assets:

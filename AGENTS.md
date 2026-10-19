@@ -4,8 +4,9 @@ The specification file `spec_flutter_pahebatcher.md` is the source of truth.
 Read it before any implementation work. If reality contradicts it, stop and
 ask; spec amendments are deliberate and attributed, never silent.
 
-Current stage: Phase 0 spikes. Do not start Phase 1 feature work until the
-R1 and R2 exit criteria in the specification are met with documented evidence.
+Current stage: Phase 1 foundation complete (app shell, branding, config
+persistence). Evidence: `docs/P0_EVIDENCE.md`, `docs/P1_EVIDENCE.md`. Do not
+start Phase 2 feature work until the P1 exit criteria are accepted.
 
 ## Non-negotiables
 

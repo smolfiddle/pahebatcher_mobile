@@ -1,0 +1,292 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../domain/models/app_config.dart';
+import '../../poc/clearance_poc_screen.dart';
+import '../providers/config_providers.dart';
+import '../widgets/app_logo.dart';
+
+class SettingsScreen extends ConsumerWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final configAsync = ref.watch(configControllerProvider);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: configAsync.when(
+        data: (config) => _SettingsBody(config: config),
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stackTrace) =>
+            Center(child: Text('Could not load settings: $error')),
+      ),
+    );
+  }
+}
+
+class _SettingsBody extends ConsumerWidget {
+  const _SettingsBody({required this.config});
+
+  final AppConfig config;
+
+  void _update(WidgetRef ref, AppConfig Function(AppConfig) transform) {
+    ref.read(configControllerProvider.notifier).update(transform);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ListView(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      children: [
+        const _SectionHeader('Downloads'),
+        ListTile(
+          title: const Text('Preferred quality'),
+          subtitle: Text(config.quality.label),
+          trailing: DropdownButton<VideoQuality>(
+            key: const ValueKey('settings-quality'),
+            value: config.quality,
+            onChanged: (value) {
+              if (value == null) return;
+              _update(ref, (current) => current.copyWith(quality: value));
+            },
+            items: VideoQuality.values
+                .map(
+                  (quality) => DropdownMenuItem(
+                    value: quality,
+                    child: Text(quality.label),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        ListTile(
+          title: const Text('Audio variant'),
+          subtitle: const Text('Applies to new queued downloads'),
+          trailing: SegmentedButton<AudioVariant>(
+            key: const ValueKey('settings-audio'),
+            segments: const [
+              ButtonSegment(value: AudioVariant.sub, label: Text('SUB')),
+              ButtonSegment(value: AudioVariant.dub, label: Text('DUB')),
+            ],
+            selected: {
+              config.audio == AudioVariant.dub
+                  ? AudioVariant.dub
+                  : AudioVariant.sub,
+            },
+            onSelectionChanged: (selection) {
+              _update(ref, (current) => current.copyWith(audio: selection.first));
+            },
+          ),
+        ),
+        _SliderTile(
+          key: const ValueKey('settings-max-parallel'),
+          title: 'Parallel episodes',
+          value: config.maxParallel,
+          min: 1,
+          max: AppConfig.maxParallelCeiling,
+          label: '${config.maxParallel}',
+          onChanged: (value) =>
+              _update(ref, (current) => current.copyWith(maxParallel: value)),
+        ),
+        _SliderTile(
+          key: const ValueKey('settings-hls-workers'),
+          title: 'Segment workers per episode',
+          value: config.hlsWorkers,
+          min: 1,
+          max: AppConfig.hlsWorkersCeiling,
+          label: '${config.hlsWorkers}',
+          onChanged: (value) =>
+              _update(ref, (current) => current.copyWith(hlsWorkers: value)),
+        ),
+        _SliderTile(
+          key: const ValueKey('settings-resolve-ahead'),
+          title: 'Resolve-ahead buffer',
+          value: config.resolveAhead,
+          min: 0,
+          max: AppConfig.resolveAheadCeiling,
+          label: '${config.resolveAhead}',
+          onChanged: (value) =>
+              _update(ref, (current) => current.copyWith(resolveAhead: value)),
+        ),
+        SwitchListTile(
+          key: const ValueKey('settings-keep-temp'),
+          title: const Text('Keep segment files'),
+          subtitle: const Text('Retain temp segments after assembly'),
+          value: config.keepTemp,
+          onChanged: (value) =>
+              _update(ref, (current) => current.copyWith(keepTemp: value)),
+        ),
+        SwitchListTile(
+          key: const ValueKey('settings-auto-retry'),
+          title: const Text('Automatic retries'),
+          subtitle: const Text('Exponential backoff on failed segments'),
+          value: config.autoRetry,
+          onChanged: (value) =>
+              _update(ref, (current) => current.copyWith(autoRetry: value)),
+        ),
+        const _SectionHeader('Network and cache'),
+        ListTile(
+          title: const Text('Search cache TTL'),
+          trailing: DropdownButton<int>(
+            key: const ValueKey('settings-cache-ttl'),
+            value: config.cacheTtlMinutes,
+            onChanged: (value) {
+              if (value == null) return;
+              _update(ref, (current) => current.copyWith(cacheTtlMinutes: value));
+            },
+            items: const [5, 15, 30, 60]
+                .map(
+                  (minutes) => DropdownMenuItem(
+                    value: minutes,
+                    child: Text('$minutes min'),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        ListTile(
+          title: const Text('Clearance validity'),
+          trailing: DropdownButton<int>(
+            key: const ValueKey('settings-clearance-ttl'),
+            value: config.clearanceTtlHours,
+            onChanged: (value) {
+              if (value == null) return;
+              _update(
+                ref,
+                (current) => current.copyWith(clearanceTtlHours: value),
+              );
+            },
+            items: const [6, 12, 24, 48]
+                .map(
+                  (hours) =>
+                      DropdownMenuItem(value: hours, child: Text('$hours h')),
+                )
+                .toList(),
+          ),
+        ),
+        const _SectionHeader('Cloudflare clearance'),
+        const ListTile(
+          leading: Icon(Icons.lock_outline),
+          title: Text('Manual cookie entry'),
+          subtitle: Text(
+            'Manual cf_clearance and User-Agent entry arrives with the '
+            'Cloudflare repository in Phase 2.',
+          ),
+        ),
+        const _SectionHeader('Storage'),
+        ListTile(
+          leading: const Icon(Icons.folder_outlined),
+          title: const Text('Download location'),
+          subtitle: Text(
+            config.outputDir.isEmpty
+                ? 'Default app storage (no permission needed)'
+                : config.outputDir,
+          ),
+        ),
+        const _SectionHeader('Diagnostics'),
+        ListTile(
+          key: const ValueKey('settings-config-dump'),
+          leading: const Icon(Icons.data_object),
+          title: const Text('Config snapshot'),
+          subtitle: const Text('Copy the redacted current config'),
+          onTap: () => _copyConfig(context),
+        ),
+        if (kDebugMode)
+          ListTile(
+            key: const ValueKey('settings-poc-tile'),
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('Cloudflare clearance PoC'),
+            subtitle: const Text('Debug only P0 spike screen'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (context) => const ClearancePocScreen(),
+              ),
+            ),
+          ),
+        const _SectionHeader('About'),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: [
+              AppLogo(height: 56, semanticLabel: 'PaheBatcher'),
+              SizedBox(width: 16),
+              Expanded(
+                child: Text(
+                  'PaheBatcher 1.0.0\n'
+                  'Flutter Android port of the pahebatcher CLI.',
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
+  Future<void> _copyConfig(BuildContext context) async {
+    final redacted = Map<String, dynamic>.from(config.toJson())
+      ..['manualCookie'] = config.manualCookie == null ? null : '<set>'
+      ..['manualUserAgent'] = config.manualUserAgent == null ? null : '<set>';
+    await Clipboard.setData(ClipboardData(text: redacted.toString()));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Redacted config copied')));
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Text(
+        title,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+          color: Theme.of(context).colorScheme.primary,
+        ),
+      ),
+    );
+  }
+}
+
+class _SliderTile extends StatelessWidget {
+  const _SliderTile({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.label,
+    required this.onChanged,
+  });
+
+  final String title;
+  final int value;
+  final int min;
+  final int max;
+  final String label;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      title: Text('$title: $label'),
+      subtitle: Slider(
+        value: value.toDouble(),
+        min: min.toDouble(),
+        max: max.toDouble(),
+        divisions: max - min,
+        label: label,
+        onChanged: (raw) => onChanged(raw.round()),
+      ),
+    );
+  }
+}

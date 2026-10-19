@@ -1,0 +1,97 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pahebatcher/app.dart';
+import 'package:pahebatcher/data/repositories/config_repository.dart';
+import 'package:pahebatcher/domain/models/app_config.dart';
+import 'package:pahebatcher/presentation/providers/config_providers.dart';
+
+class _MemoryConfigRepository extends ConfigRepository {
+  _MemoryConfigRepository({super.directoryProvider});
+
+  AppConfig config = const AppConfig();
+
+  @override
+  Future<AppConfig> load() async => config;
+
+  @override
+  Future<void> save(AppConfig value) async {
+    config = value;
+  }
+}
+
+void main() {
+  late _MemoryConfigRepository repository;
+
+  setUp(() {
+    repository = _MemoryConfigRepository(
+      directoryProvider: () async => Directory.systemTemp,
+    );
+  });
+
+  Future<void> pumpApp(WidgetTester tester) async {
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [configRepositoryProvider.overrideWithValue(repository)],
+          child: const PaheBatcherApp(),
+        ),
+      );
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('first launch shows onboarding, completing it shows the shell', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+
+    expect(find.byKey(const ValueKey('onboarding-next')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('onboarding-skip')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Search AnimePahe'), findsOneWidget);
+    expect(repository.config.onboardingSeen, isTrue);
+  });
+
+  testWidgets('returning users land on the shell with four tabs', (
+    tester,
+  ) async {
+    repository.config = const AppConfig(onboardingSeen: true);
+    await pumpApp(tester);
+
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.text('Search'), findsWidgets);
+    expect(find.text('Downloads'), findsWidgets);
+    expect(find.text('Watchlist'), findsWidgets);
+    expect(find.text('Settings'), findsWidgets);
+  });
+
+  testWidgets('settings changes persist to the repository', (tester) async {
+    repository.config = const AppConfig(onboardingSeen: true);
+    await pumpApp(tester);
+
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('settings-quality')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('720p').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('settings-keep-temp')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings-keep-temp')));
+    await tester.pumpAndSettle();
+
+    expect(repository.config.quality, VideoQuality.p720);
+    expect(repository.config.keepTemp, isTrue);
+  });
+}
