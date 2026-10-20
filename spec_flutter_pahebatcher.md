@@ -776,6 +776,13 @@ offer playback.
 - Copy or move MP4 into MediaStore `Movies/PaheBatcher/` using `flutter_media_store`.
 - Preserve original in library unless user opts to move.
 
+**Amendment 2026-10-20 (approved).** Completed episodes SHALL be published to
+the public `Download/PaheBatcher/` folder through MediaStore on Android 10+,
+with no broad storage permission. The app-private library remains the staging
+area; the staged copy is removed after publishing. Android 9 and below fall back
+to a direct copy with `WRITE_EXTERNAL_STORAGE`. A configured `outputDir` keeps
+the app-private behaviour. Playback and delete operate on the MediaStore URI.
+
 #### 8.6 Scraping & Kwik Unpacker
 
 **AnimePahe Flow (parity with upstream)**

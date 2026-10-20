@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 const Color kBrandSeed = Color(0xFFF52973);
-const Color kSplashBackground = Color(0xFFFCF9F9);
+const Color kSplashBackground = Color(0xFF141214);
 
 ThemeData buildAppTheme(Brightness brightness) {
   return ThemeData(

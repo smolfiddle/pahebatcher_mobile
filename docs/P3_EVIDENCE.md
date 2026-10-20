@@ -94,6 +94,21 @@ NotificationChannel{mId='pahebatcher_downloads', mName=Downloads, ... mImportanc
 | Analyzer and tests green | Met | receipts above |
 | End-to-end download, library file, player chooser | Met | screenshots and file receipt above |
 
+## Addendum (2026-10-20): public Downloads and dark branding
+
+- Completed episodes are published to public `Download/PaheBatcher/` through
+  MediaStore on Android 10+. Device receipt:
+  `/sdcard/Download/PaheBatcher/E024 - SUB.mp4`, 118,495,302 bytes, owner
+  `media_rw`; app-private staging copy removed.
+- Tapping the completed tile opened the app chooser and VLC played the
+  `content://` URI (`org.videolan.vlc/.gui.video.VideoPlayerActivity`).
+- Deleting the task removed the public file: `ls /sdcard/Download/PaheBatcher/`
+  returned `total 0`, and the UI showed “No downloads yet”.
+- Launcher adaptive background and launch/splash background changed to
+  `#141214`; dark splash captured in `09-dark-splash.png`.
+- Screenshots: `08-mediaStore-completed.png`, `09-dark-splash.png`,
+  `10-content-uri-vlc.png`.
+
 ## Open loops
 
 - T-10 pending: run a 30-minute backgrounding soak with an active or paused

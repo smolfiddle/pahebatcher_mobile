@@ -293,7 +293,7 @@ class _ReleaseTile extends ConsumerWidget {
     final task = ref.watch(downloadTaskIndexProvider)[
         episodeDownloadKey(anime.sessionId, release.number, release.audio)];
     final playablePath = task?.state == TaskState.completed
-        ? task?.outputPath?.toFilePath()
+        ? task?.outputPath?.toString()
         : null;
 
     final subtitle = [

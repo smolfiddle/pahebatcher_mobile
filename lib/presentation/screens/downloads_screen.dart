@@ -161,7 +161,7 @@ class _TaskTile extends ConsumerWidget {
       if (task.lastError != null) task.lastError!,
     ].join(' \u00b7 ');
     final playablePath = task.state == TaskState.completed
-        ? task.outputPath?.toFilePath()
+        ? task.outputPath?.toString()
         : null;
 
     return ListTile(

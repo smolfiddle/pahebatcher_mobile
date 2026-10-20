@@ -9,19 +9,28 @@ class PlayerOpenResult {
   final String? message;
 }
 
-/// Opens a downloaded file in the user's chosen external player. Android
-/// always shows the app chooser (spec 8.4 amendment, 2026-10-20).
+/// Opens a downloaded file or MediaStore URI in the user's chosen external
+/// player. Android always shows the app chooser (spec 8.4 amendment,
+/// 2026-10-20).
 class ExternalPlayer {
   const ExternalPlayer();
 
   static const MethodChannel _channel = MethodChannel('pahebatcher/player');
 
-  Future<PlayerOpenResult> openFile(String path) async {
-    if (!await File(path).exists()) {
+  Future<PlayerOpenResult> openFile(String location) async {
+    var uri = Uri.tryParse(location);
+    if (uri == null) {
+      return const PlayerOpenResult(ok: false, message: 'Invalid file');
+    }
+    if (uri.scheme.isEmpty) uri = Uri.file(location);
+    if (uri.scheme == 'file' && !await File(uri.toFilePath()).exists()) {
       return const PlayerOpenResult(ok: false, message: 'File not found');
     }
     try {
-      final opened = await _channel.invokeMethod<bool>('open', {'path': path});
+      final opened = await _channel.invokeMethod<bool>(
+        'open',
+        {'uri': uri.toString()},
+      );
       if (opened == true) return const PlayerOpenResult(ok: true);
       return const PlayerOpenResult(
         ok: false,

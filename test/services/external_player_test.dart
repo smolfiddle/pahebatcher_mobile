@@ -19,17 +19,32 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final file = File('${dir.path}/episode.mp4')..writeAsBytesSync([0, 1]);
 
-    String? openedPath;
+    String? openedLocation;
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'open');
-      openedPath = (call.arguments as Map)['path'] as String?;
+      openedLocation = (call.arguments as Map)['uri'] as String?;
       return true;
     });
 
     final result = await const ExternalPlayer().openFile(file.path);
 
     expect(result.ok, isTrue);
-    expect(openedPath, file.path);
+    expect(openedLocation, Uri.file(file.path).toString());
+  });
+
+  test('opens a MediaStore content URI without a file check', () async {
+    String? openedLocation;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      openedLocation = (call.arguments as Map)['uri'] as String?;
+      return true;
+    });
+
+    final result = await const ExternalPlayer().openFile(
+      'content://media/external/downloads/42',
+    );
+
+    expect(result.ok, isTrue);
+    expect(openedLocation, 'content://media/external/downloads/42');
   });
 
   test('missing file is reported without calling the channel', () async {

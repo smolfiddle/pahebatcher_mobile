@@ -10,6 +10,7 @@ import '../../data/repositories/download_repository.dart';
 import '../../data/storage/task_registry.dart';
 import '../../domain/models/app_config.dart';
 import '../../domain/models/download_task.dart';
+import '../../services/download_destination.dart';
 import '../../services/download_notification_service.dart';
 import '../../services/external_player.dart';
 import 'config_providers.dart';
@@ -70,6 +71,11 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((ref) asyn
     settings: () => settingsFromConfig(
       ref.read(configControllerProvider).valueOrNull ?? const AppConfig(),
     ),
+    // Default output goes to the public Download/PaheBatcher folder. A
+    // configured outputDir keeps the legacy app-private behaviour.
+    publish: configured.isEmpty
+        ? const DownloadDestination().publish
+        : null,
   );
 
   final service = ref.watch(downloadNotificationServiceProvider);

@@ -12,6 +12,7 @@ import '../../domain/errors.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/download_task.dart';
 import '../../domain/models/stream_info.dart';
+import '../../services/download_destination.dart';
 import '../download/hls_engine.dart';
 import '../http/pahe_http_client.dart';
 import '../storage/segment_store.dart';
@@ -78,6 +79,8 @@ class DefaultDownloadRepository implements DownloadRepository {
     required Directory libraryRoot,
     required DownloadSettingsProvider settings,
     Future<Uint8List> Function(Uint8List ts)? remux,
+    Future<Uri?> Function(File source)? publish,
+    Future<bool> Function(Uri uri)? deletePublished,
     Future<void> Function(Duration)? sleep,
     Random? random,
     DateTime Function()? clock,
@@ -88,6 +91,9 @@ class DefaultDownloadRepository implements DownloadRepository {
        _libraryRoot = libraryRoot,
        _settings = settings,
        _remux = remux ?? _remuxInIsolate,
+       _publish = publish,
+       _deletePublished =
+           deletePublished ?? const DownloadDestination().deletePublished,
        _sleep = sleep ?? Future<void>.delayed,
        _random = random ?? Random(),
        _clock = clock ?? DateTime.now;
@@ -103,6 +109,8 @@ class DefaultDownloadRepository implements DownloadRepository {
   final Directory _libraryRoot;
   final DownloadSettingsProvider _settings;
   final Future<Uint8List> Function(Uint8List ts) _remux;
+  final Future<Uri?> Function(File source)? _publish;
+  final Future<bool> Function(Uri uri) _deletePublished;
   final Future<void> Function(Duration) _sleep;
   final Random _random;
   final DateTime Function() _clock;
@@ -248,11 +256,15 @@ class DefaultDownloadRepository implements DownloadRepository {
     }
     final output = task.outputPath;
     if (output != null) {
-      try {
-        final file = File(output.toFilePath());
-        if (await file.exists()) await file.delete();
-      } on FileSystemException {
-        // The file may already be gone; forgetting the task still wins.
+      if (output.scheme == 'content') {
+        await _deletePublished(output);
+      } else {
+        try {
+          final file = File(output.toFilePath());
+          if (await file.exists()) await file.delete();
+        } on FileSystemException {
+          // The file may already be gone; forgetting the task still wins.
+        }
       }
     }
     _tasks.remove(taskId);
@@ -443,7 +455,7 @@ class DefaultDownloadRepository implements DownloadRepository {
 
       final completed = _tasks[taskId]!.copyWith(
         state: TaskState.completed,
-        outputPath: output.uri,
+        outputPath: output,
         completedSegments: manifest.totalSegments,
         failedSegments: 0,
         clearError: true,
@@ -600,7 +612,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     _emit();
   }
 
-  Future<File> _assemble(
+  Future<Uri> _assemble(
     DownloadTask task,
     _Runtime runtime,
     SegmentStore store,
@@ -634,7 +646,20 @@ class DefaultDownloadRepository implements DownloadRepository {
     if (length <= 0) {
       throw const StorageException('Assembled MP4 is empty');
     }
-    return target;
+
+    final publish = _publish;
+    if (publish != null) {
+      final published = await publish(target);
+      if (published != null) {
+        try {
+          await target.delete();
+        } on FileSystemException {
+          // Staging copy is best-effort once the public copy exists.
+        }
+        return published;
+      }
+    }
+    return target.uri;
   }
 
   Future<void> _fail(String taskId, AppException error) async {

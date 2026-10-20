@@ -24,8 +24,11 @@ which remains open; human acceptance is pending.
 - P3: HLS engine with atomic segment store and resume, foreground keep-alive
   service, downloads UI (pause/resume/retry/cancel/delete, batch select and
   batch delete), per-episode SUB/DUB choice, and an external player chooser for
-  completed downloads. Spec 8.2 and 8.6 carry approved transport/referer
-  amendments; 8.4 carries the external-player amendment.
+  completed downloads. Completed files are published to the public
+  `Download/PaheBatcher/` folder through MediaStore; a custom `outputDir` keeps
+  the app-private path. Spec 8.2, 8.5 and 8.6 carry approved transport,
+  destination and referer amendments; 8.4 carries the external-player
+  amendment.
 
 Evidence and decisions live in [`docs/P0_EVIDENCE.md`](docs/P0_EVIDENCE.md),
 [`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md),
