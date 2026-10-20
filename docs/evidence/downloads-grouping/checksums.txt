@@ -1,3 +1,0 @@
-254dff58cf03a8472531e2d4306c910cadbe4fa6e64d016056ceb722d8744752  docs/evidence/downloads-grouping/00-grouped.png
-a9ddf0baa78ba4050f8b749279ead5cbc03db928b77721d1662bbd02f88c970f  docs/evidence/downloads-grouping/01-collapsed.png
-08f7bacaea3178784efc1f50d71ee5c8d7756a1d736d864fb7fac5e77b8e36b2  docs/evidence/downloads-grouping/02-relaunch.png

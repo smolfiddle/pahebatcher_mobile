@@ -1,3 +1,0 @@
-9d698c6d802db7ca32b86a8afbbc81217a7cea06c05c0111d587b6be2e982b6c  docs/evidence/watchlist/00-search-bookmark.png
-d8cb05f32ce80161d7ca6ccf9e9310f97c451e8760d7754ab509099e3529c932  docs/evidence/watchlist/01-watchlist-persisted.png
-014f583249765caa6c69074756d51fb00cb3c7790d380d67206f4589f2b423a6  docs/evidence/watchlist/02-detail-bookmark.png

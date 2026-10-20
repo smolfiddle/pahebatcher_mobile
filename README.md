@@ -6,9 +6,10 @@ changing code.
 
 ## Status
 
-Phase 3 implemented and device-tested on a physical TECNO KL6 (Android 14,
-arm64). P3 exit criteria are met except T-10 (foreground-service survival soak),
-which remains open; human acceptance is pending.
+Phase 3.5 implemented and device-tested on a physical TECNO KL6 (Android 14,
+arm64). P3.5 was added by the developer after app testing. P3 exit criteria are
+met except T-10 (foreground-service survival soak), which remains open; human
+acceptance is pending.
 
 - P0/R1: `lm_video_download` audit. The package does not expose per-segment
   hooks and does not perform atomic segment writes. An app-owned segment store
@@ -22,9 +23,8 @@ which remains open; human acceptance is pending.
   requests run through a hidden WebView `fetch()` transport because Cloudflare
   rejects Dart's TLS fingerprint even with a valid clearance cookie.
 - P3: HLS engine with atomic segment store and resume, foreground keep-alive
-  service, downloads UI grouped by series (pause/resume/retry/cancel/delete,
-  batch select and batch delete), per-episode SUB/DUB choice, the Android
-  chooser for completed
+  service, downloads UI (pause/resume/retry/cancel/delete, batch select and
+  batch delete), per-episode SUB/DUB choice, the Android chooser for completed
   downloads, and mpv for HLS streams. Streaming uses a tokenized loopback HLS
   proxy so the player does not need the AnimePahe/Kwik Referer or UA, plus a
   `mediaPlayback` foreground service so Android does not freeze the proxy while
@@ -34,11 +34,15 @@ which remains open; human acceptance is pending.
   app-private path. Spec 8.2, 8.5
   and 8.6 carry approved transport, destination and referer amendments; 8.4
   carries the external-player, external-stream and mpv-only amendments.
+- P3.5 (developer-added after app testing): manual watchlist add/remove with
+  file persistence, and Downloads grouped by series. Full watchlist
+  reconciliation remains P5 work.
 
 Evidence and decisions live in [`docs/P0_EVIDENCE.md`](docs/P0_EVIDENCE.md),
 [`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md),
-[`docs/P2_EVIDENCE.md`](docs/P2_EVIDENCE.md) and
-[`docs/P3_EVIDENCE.md`](docs/P3_EVIDENCE.md).
+[`docs/P2_EVIDENCE.md`](docs/P2_EVIDENCE.md),
+[`docs/P3_EVIDENCE.md`](docs/P3_EVIDENCE.md) and
+[`docs/P3_5_EVIDENCE.md`](docs/P3_5_EVIDENCE.md).
 
 ## Requirements
 

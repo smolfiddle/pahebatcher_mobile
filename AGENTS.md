@@ -4,13 +4,15 @@ The specification file `spec_flutter_pahebatcher.md` is the source of truth.
 Read it before any implementation work. If reality contradicts it, stop and
 ask; spec amendments are deliberate and attributed, never silent.
 
-Current stage: Phase 3 implemented and device-tested on a physical TECNO KL6
-(Android 14); P3 acceptance is pending and T-10 (30-minute foreground-service
-soak) is not met yet. Evidence: `docs/P0_EVIDENCE.md` through
-`docs/P3_EVIDENCE.md`. Do not start Phase 4 (playback) feature work beyond the
-approved external-player chooser until P3 is accepted. Spec 8.2 and 8.6 carry
-approved transport/referer amendments; 8.4 carries the external-player
-amendment (all dated 2026-10-20).
+Current stage: Phase 3.5 implemented and device-tested on a physical TECNO KL6
+(Android 14). P3.5 was added by the developer after app testing: manual
+watchlist add/remove and Downloads grouped by series. Phase 3 acceptance is
+still pending and T-10 (30-minute foreground-service soak) is not met yet.
+Evidence: `docs/P0_EVIDENCE.md` through `docs/P3_5_EVIDENCE.md`. Do not start
+Phase 4 (playback) feature work beyond the approved external-player chooser
+until P3 is accepted. P3.5 does not include P5 watchlist reconciliation. Spec
+8.2 and 8.6 carry approved transport/referer amendments; 8.4 carries the
+external-player amendment (all dated 2026-10-20).
 
 ## Non-negotiables
 

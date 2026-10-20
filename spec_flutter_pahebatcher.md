@@ -1133,9 +1133,18 @@ on 403: trigger clearance, single retry
 | **P1 — Foundation**           | 3–4   | Project skeleton, branding, config, navigation                   | App runs; logo/splash correct; settings persist |
 | **P2 — Scraping & Clearance** | 5–6   | `AnimePaheRepository`, `CloudflareRepository`, challenge flow    | Search + episode listing work end-to-end        |
 | **P3 — Download Engine**      | 7–8   | `DownloadRepository`, foreground service, manifest/resume        | T-1, T-2, T-10 pass                             |
+| **P3.5 — Utility Slices**     | —     | Manual watchlist; downloads grouped by series                    | Device-verified; full suite green               |
 | **P4 — Playback**             | 9–10  | `PlaybackService`, player UI, track switching                    | T-8, T-9 pass                                   |
 | **P5 — Watchlist & Library**  | 11–12 | Watchlist reconciliation, session management, export             | T-11 passes                                     |
 | **P6 — Hardening**            | 13–14 | Error polish, accessibility, performance, soak tests             | All NFRs met; crash-free ≥ 99.5%                |
+
+**P3.5 amendment 2026-10-21 (developer).** P3.5 was not in the original
+roadmap. The developer added it while testing the app during P3: after using
+the build, manual watchlist add/remove and Downloads grouped by series felt
+right to add before playback work, so both were implemented and verified on the
+TECNO KL6. P3.5 covers only those two slices. The P5 watchlist reconciliation,
+new-episode checks, auto-download, deleted-episode memory, and session-ID
+relinking remain P5 work. Evidence: `docs/P3_5_EVIDENCE.md`.
 
 ---
 
