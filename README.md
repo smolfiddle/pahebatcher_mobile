@@ -23,12 +23,16 @@ which remains open; human acceptance is pending.
   rejects Dart's TLS fingerprint even with a valid clearance cookie.
 - P3: HLS engine with atomic segment store and resume, foreground keep-alive
   service, downloads UI (pause/resume/retry/cancel/delete, batch select and
-  batch delete), per-episode SUB/DUB choice, and an external player chooser for
-  completed downloads. Completed files are published to the public
-  `Download/PaheBatcher/` folder through MediaStore; a custom `outputDir` keeps
-  the app-private path. Spec 8.2, 8.5 and 8.6 carry approved transport,
-  destination and referer amendments; 8.4 carries the external-player
-  amendment.
+  batch delete), per-episode SUB/DUB choice, the Android chooser for completed
+  downloads, and mpv for HLS streams. Streaming uses a tokenized loopback HLS
+  proxy so the player does not need the AnimePahe/Kwik Referer or UA, plus a
+  `mediaPlayback` foreground service so Android does not freeze the proxy while
+  the player is foregrounded. Completed files are published to
+  `Download/PaheBatcher/<series>/` through MediaStore,
+  with `poster.jpg` beside the episodes; a custom `outputDir` keeps the
+  app-private path. Spec 8.2, 8.5
+  and 8.6 carry approved transport, destination and referer amendments; 8.4
+  carries the external-player, external-stream and mpv-only amendments.
 
 Evidence and decisions live in [`docs/P0_EVIDENCE.md`](docs/P0_EVIDENCE.md),
 [`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md),
@@ -61,7 +65,12 @@ flutter run -d <device-id>
 - Downloads tiles can briefly show the poster placeholder while the poster
   loads, or keep it for tasks persisted before `posterUrl` existed.
 - In-app playback (`media_kit`), track switching, watchlist and export remain
-  future/Phase 4 work; completed episodes open in an external player chooser.
+  future/Phase 4 work. External streaming keeps the proxy alive with a
+  `mediaPlayback` foreground service and launches mpv directly; VLC and
+  NextPlayer stall or crash on the proxy stream, so mpv is the only supported
+  stream player. mpv playback is confirmed on device, but Android 14+ and OEM
+  background limits can still kill the app activity that hosts the proxy; the
+  foreground service reduces, but does not remove, that risk.
 - Manual-entry clearance and expiry handling are unit-tested only.
 - Android 15+ `dataSync` has a 6-hour/24-hour cap; downloads resume when the app
   is foregrounded (spec 8.3).

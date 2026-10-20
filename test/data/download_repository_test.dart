@@ -81,7 +81,10 @@ class FakeAnimePahe implements AnimePaheRepository {
     return StreamInfo(
       m3u8Url: m3u8Url,
       audio: release.audio,
-      headers: const {'User-Agent': 'test-ua', 'Referer': 'https://kwik.si/e/x'},
+      headers: const {
+        'User-Agent': 'test-ua',
+        'Referer': 'https://kwik.si/e/x',
+      },
       resolvedAt: DateTime.utc(2026, 10, 19),
     );
   }
@@ -118,7 +121,8 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('download_repo');
     tasksRoot = Directory('${root.path}/tasks')..createSync(recursive: true);
-    libraryRoot = Directory('${root.path}/library')..createSync(recursive: true);
+    libraryRoot = Directory('${root.path}/library')
+      ..createSync(recursive: true);
   });
 
   tearDown(() async {
@@ -201,6 +205,8 @@ void main() {
     bool autoRetry = true,
     int hlsWorkers = 2,
     bool keepTemp = false,
+    PublishFile? publish,
+    Future<Uint8List?> Function(String url)? posterBytes,
   }) {
     return DefaultDownloadRepository(
       animePahe: FakeAnimePahe(m3u8Url),
@@ -217,6 +223,8 @@ void main() {
         keepTemp: keepTemp,
       ),
       remux: (ts) async => ts,
+      publish: publish,
+      posterBytes: posterBytes,
       sleep: (_) async {},
     );
   }
@@ -255,7 +263,68 @@ void main() {
     final output = File(done.outputPath!.toFilePath());
     expect(await output.exists(), isTrue);
     expect(await output.length(), 3 * 64);
-    expect(await Directory('${tasksRoot.path}/${task.taskId}').exists(), isFalse);
+    expect(
+      await Directory('${tasksRoot.path}/${task.taskId}').exists(),
+      isFalse,
+    );
+    await repo.dispose();
+  });
+
+  test('publishes episode and poster into the series folder', () async {
+    final client = await clientFor(3);
+    final calls = <({String folder, String mimeType, String name})>[];
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      publish: (source, {required folder, mimeType = 'video/mp4'}) async {
+        calls.add((
+          folder: folder,
+          mimeType: mimeType,
+          name: source.uri.pathSegments.last,
+        ));
+        return Uri.parse('content://media/downloads/${calls.length}');
+      },
+      posterBytes: (_) async => Uint8List.fromList([0xFF, 0xD8, 0xFF]),
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    expect(done.outputPath?.scheme, 'content');
+    expect(calls, hasLength(2));
+    expect(calls[0].folder, 'Naruto');
+    expect(calls[0].mimeType, 'video/mp4');
+    expect(calls[0].name, 'E001 - SUB.mp4');
+    expect(calls[1].folder, 'Naruto');
+    expect(calls[1].mimeType, 'image/jpeg');
+    expect(calls[1].name, 'poster.jpg');
+    await repo.dispose();
+  });
+
+  test('poster failure does not fail the episode download', () async {
+    final client = await clientFor(3);
+    var publishes = 0;
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      publish: (source, {required folder, mimeType = 'video/mp4'}) async {
+        publishes++;
+        return Uri.parse('content://media/downloads/$publishes');
+      },
+      posterBytes: (_) async => throw Exception('poster unavailable'),
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.isTerminal)
+        .timeout(const Duration(seconds: 10));
+
+    expect(done.state, TaskState.completed);
+    expect(publishes, 1);
     await repo.dispose();
   });
 
@@ -295,7 +364,10 @@ void main() {
         .firstWhere((t) => t.state == TaskState.completed)
         .timeout(const Duration(seconds: 10));
 
-    expect(await Directory('${tasksRoot.path}/${task.taskId}').exists(), isTrue);
+    expect(
+      await Directory('${tasksRoot.path}/${task.taskId}').exists(),
+      isTrue,
+    );
     await repo.dispose();
   });
 
@@ -339,8 +411,7 @@ void main() {
     await repo.dispose();
   });
 
-  test('failed segment marks the task failed when autoRetry is off',
-      () async {
+  test('failed segment marks the task failed when autoRetry is off', () async {
     final client = await clientFor(2, failSegment: 1);
     final repo = buildRepo(
       client,
@@ -360,11 +431,20 @@ void main() {
         .where((uri) => uri.path.endsWith('playlist.m3u8'))
         .length;
     final before = playlistRequests();
+    final failedAgain = Completer<void>();
+    var resumed = false;
+    final states = repo.watchTask(task.taskId).listen((update) {
+      if (update.state != TaskState.failed) {
+        resumed = true;
+      } else if (resumed &&
+          playlistRequests() == before + 1 &&
+          !failedAgain.isCompleted) {
+        failedAgain.complete();
+      }
+    });
     await repo.resume(task.taskId);
-    await repo
-        .watchTask(task.taskId)
-        .firstWhere((t) => t.state == TaskState.failed)
-        .timeout(const Duration(seconds: 10));
+    await failedAgain.future.timeout(const Duration(seconds: 10));
+    await states.cancel();
     expect(playlistRequests(), before + 1);
     await repo.dispose();
   });

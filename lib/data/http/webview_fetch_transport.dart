@@ -26,6 +26,8 @@ class WebViewFetchTransport implements PaheTransport {
 
   static const _handlerName = 'PaheFetch';
   static const _imageHandlerName = 'PaheImage';
+  static const _mediaHandlerName = 'PaheMedia';
+  static const _mediaConcurrency = 8;
   static const _forbiddenHeaders = {
     'cookie',
     'user-agent',
@@ -43,10 +45,19 @@ class WebViewFetchTransport implements PaheTransport {
   InAppWebViewController? _controller;
   Future<void>? _initFuture;
   String? _activeUserAgent;
-  final Map<String, ({Completer<Response<String>> completer, Uri uri})> _pending =
+  final Map<String, ({Completer<Response<String>> completer, Uri uri})>
+  _pending = {};
+  final Map<String, ({Completer<String> completer, Uri uri})> _mediaPending =
       {};
   int _nextId = 0;
+  int _mediaNextId = 0;
+  int _mediaInFlight = 0;
+  final List<Completer<void>> _mediaWaiters = [];
   Future<void> _tail = Future<void>.value();
+  Future<void> _navigationTail = Future<void>.value();
+  Future<void>? _mediaPageFuture;
+  String? _mediaPageTarget;
+  bool _mediaPageLoading = false;
   Completer<void>? _pageLoad;
   Completer<String>? _imageCompleter;
   String? _currentPageUrl;
@@ -70,10 +81,7 @@ class WebViewFetchTransport implements PaheTransport {
   /// page is loaded under its own origin instead. The WebView returns to the
   /// site origin afterwards so later `fetch()` calls stay same-origin.
   @override
-  Future<Response<String>> getPageHtml(
-    Uri uri, {
-    CancelToken? cancelToken,
-  }) {
+  Future<Response<String>> getPageHtml(Uri uri, {CancelToken? cancelToken}) {
     final task = _tail.then((_) => _loadPage(uri, cancelToken: cancelToken));
     _tail = task.then((_) {}, onError: (_) {});
     return task;
@@ -88,7 +96,7 @@ class WebViewFetchTransport implements PaheTransport {
       throw _cancelled(uri);
     }
     try {
-      await _navigate(
+      await _serializedNavigate(
         controller,
         uri,
         userAgent: await _browserUserAgent(controller),
@@ -144,11 +152,26 @@ class WebViewFetchTransport implements PaheTransport {
     Map<String, String> headers = const {},
     CancelToken? cancelToken,
   }) {
-    final task = _tail.then(
-      (_) => _loadBytes(uri, headers: headers, cancelToken: cancelToken),
+    return _withMediaSlot(
+      () => _loadBytes(uri, headers: headers, cancelToken: cancelToken),
     );
-    _tail = task.then((_) {}, onError: (_) {});
-    return task;
+  }
+
+  Future<T> _withMediaSlot<T>(Future<T> Function() action) async {
+    if (_mediaInFlight >= _mediaConcurrency) {
+      final waiter = Completer<void>();
+      _mediaWaiters.add(waiter);
+      await waiter.future;
+    }
+    _mediaInFlight++;
+    try {
+      return await action();
+    } finally {
+      _mediaInFlight--;
+      if (_mediaWaiters.isNotEmpty) {
+        _mediaWaiters.removeAt(0).complete();
+      }
+    }
   }
 
   Future<Response<List<int>>> _loadBytes(
@@ -160,10 +183,7 @@ class WebViewFetchTransport implements PaheTransport {
     if (cancelToken?.isCancelled ?? false) {
       throw _cancelled(uri);
     }
-    final refererValue =
-        headers['Referer'] ??
-        headers['referer'] ??
-        kTargetUrl;
+    final refererValue = headers['Referer'] ?? headers['referer'] ?? kTargetUrl;
     final referer = Uri.tryParse(refererValue) ?? Uri.parse(kTargetUrl);
     final current = _currentPageUrl == null
         ? null
@@ -171,20 +191,27 @@ class WebViewFetchTransport implements PaheTransport {
     if (current == null ||
         current.scheme != referer.scheme ||
         current.host != referer.host) {
-      await _navigate(
-        controller,
-        referer,
-        userAgent: await _browserUserAgent(controller),
-        referer: kTargetUrl,
+      await _prepareMediaPage(controller, referer);
+    }
+    if (cancelToken?.isCancelled ?? false) {
+      throw _cancelled(uri);
+    }
+    final id = (++_mediaNextId).toString();
+    final completer = Completer<String>();
+    _mediaPending[id] = (completer: completer, uri: uri);
+    final cancel = cancelToken;
+    if (cancel != null) {
+      unawaited(
+        cancel.whenCancel.then((_) {
+          final pending = _mediaPending.remove(id);
+          if (pending != null && !pending.completer.isCompleted) {
+            pending.completer.completeError(_cancelled(uri));
+          }
+        }),
       );
     }
-    final completer = Completer<String>();
-    _imageCompleter = completer;
     try {
-      if (cancelToken?.isCancelled ?? false) {
-        throw _cancelled(uri);
-      }
-      await controller.evaluateJavascript(source: _bytesScript(uri));
+      await controller.evaluateJavascript(source: _bytesScript(id, uri));
       final encoded = await completer.future.timeout(requestTimeout);
       if (encoded.startsWith('ERROR: HTTP ')) {
         final status = int.tryParse(encoded.substring('ERROR: HTTP '.length));
@@ -227,8 +254,52 @@ class WebViewFetchTransport implements PaheTransport {
         message: 'WebView media fetch timed out',
       );
     } finally {
-      _imageCompleter = null;
+      _mediaPending.remove(id);
     }
+  }
+
+  Future<void> _prepareMediaPage(
+    InAppWebViewController controller,
+    Uri referer,
+  ) async {
+    final target = referer.toString();
+    final existing = _mediaPageFuture;
+    if (_mediaPageLoading && existing != null && _mediaPageTarget == target) {
+      return existing;
+    }
+    final userAgent = await _browserUserAgent(controller);
+    final pending = _mediaPageFuture;
+    if (_mediaPageLoading && pending != null && _mediaPageTarget == target) {
+      return pending;
+    }
+    final task = _serializedNavigate(
+      controller,
+      referer,
+      userAgent: userAgent,
+      referer: kTargetUrl,
+    );
+    _mediaPageTarget = target;
+    _mediaPageFuture = task;
+    _mediaPageLoading = true;
+    unawaited(
+      task.then(
+        (_) {
+          if (identical(_mediaPageFuture, task)) {
+            _mediaPageLoading = false;
+            _mediaPageFuture = null;
+            _mediaPageTarget = null;
+          }
+        },
+        onError: (Object _) {
+          if (identical(_mediaPageFuture, task)) {
+            _mediaPageLoading = false;
+            _mediaPageFuture = null;
+            _mediaPageTarget = null;
+          }
+        },
+      ),
+    );
+    return task;
   }
 
   static String? _htmlText(Uint8List bytes) {
@@ -253,7 +324,7 @@ class WebViewFetchTransport implements PaheTransport {
     final completer = Completer<String>();
     _imageCompleter = completer;
     try {
-      await _navigate(
+      await _serializedNavigate(
         controller,
         uri,
         userAgent: await _browserUserAgent(controller),
@@ -313,9 +384,10 @@ class WebViewFetchTransport implements PaheTransport {
     return false;
   }
 
-  String _bytesScript(Uri uri) {
+  String _bytesScript(String id, Uri uri) {
     return '''
 (function() {
+  var id = ${jsonEncode(id)};
   fetch(${jsonEncode(uri.toString())}, {method: 'GET', credentials: 'omit'})
     .then(function(response) {
       return response.arrayBuffer().then(function(buffer) {
@@ -325,12 +397,13 @@ class WebViewFetchTransport implements PaheTransport {
           binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
         }
         window.flutter_inappwebview.callHandler(
-          '$_imageHandlerName', response.status, bytes.length ? btoa(binary) : '');
+          '$_mediaHandlerName', id, response.status,
+          bytes.length ? btoa(binary) : '');
       });
     })
     .catch(function(error) {
       window.flutter_inappwebview.callHandler(
-        '$_imageHandlerName', 0, 'ERROR:' + String(error));
+        '$_mediaHandlerName', id, 0, 'ERROR:' + String(error));
     });
 })();
 ''';
@@ -356,6 +429,19 @@ class WebViewFetchTransport implements PaheTransport {
     });
 })();
 ''';
+  }
+
+  Future<void> _serializedNavigate(
+    InAppWebViewController controller,
+    Uri uri, {
+    String? userAgent,
+    String? referer,
+  }) {
+    final task = _navigationTail.then(
+      (_) => _navigate(controller, uri, userAgent: userAgent, referer: referer),
+    );
+    _navigationTail = task.then((_) {}, onError: (_) {});
+    return task;
   }
 
   Future<void> _navigate(
@@ -418,7 +504,7 @@ class WebViewFetchTransport implements PaheTransport {
     final current = _currentPageUrl;
     if (current != null && !current.startsWith(kTargetUrl)) {
       try {
-        await _navigate(controller, Uri.parse(kTargetUrl));
+        await _serializedNavigate(controller, Uri.parse(kTargetUrl));
       } catch (_) {
         // Best effort; a later site fetch retries the return.
       }
@@ -451,7 +537,9 @@ class WebViewFetchTransport implements PaheTransport {
         throw _cancelled(uri);
       }
       if (kDebugMode) {
-        debugPrint('WebViewFetch ${uri.host}${uri.path} status=${response.statusCode}');
+        debugPrint(
+          'WebViewFetch ${uri.host}${uri.path} status=${response.statusCode}',
+        );
       }
       return response;
     } on TimeoutException catch (error) {
@@ -532,6 +620,10 @@ class WebViewFetchTransport implements PaheTransport {
           handlerName: _imageHandlerName,
           callback: _handleImageResult,
         );
+        controller.addJavaScriptHandler(
+          handlerName: _mediaHandlerName,
+          callback: _handleMediaResult,
+        );
       },
       onLoadStop: (controller, url) {
         _currentPageUrl = url?.toString() ?? _currentPageUrl;
@@ -580,7 +672,9 @@ class WebViewFetchTransport implements PaheTransport {
   void _handleImageResult(List<dynamic> args) {
     final completer = _imageCompleter;
     if (completer == null || completer.isCompleted) return;
-    final payload = args.length >= 2 ? args[1] : (args.isEmpty ? null : args[0]);
+    final payload = args.length >= 2
+        ? args[1]
+        : (args.isEmpty ? null : args[0]);
     final status = args.length >= 2
         ? (args[0] is int ? args[0] as int : int.tryParse('${args[0]}') ?? 0)
         : 200;
@@ -589,6 +683,44 @@ class WebViewFetchTransport implements PaheTransport {
       return;
     }
     completer.complete(payload?.toString() ?? '');
+  }
+
+  void _handleMediaResult(List<dynamic> args) {
+    if (args.length < 3) return;
+    final id = args[0]?.toString();
+    if (id == null) return;
+    final pending = _mediaPending.remove(id);
+    if (pending == null || pending.completer.isCompleted) return;
+
+    final status = args[1] is int
+        ? args[1] as int
+        : int.tryParse('${args[1]}') ?? 0;
+    final payload = args[2]?.toString() ?? '';
+    final requestOptions = RequestOptions(path: pending.uri.toString());
+    if (status == 0) {
+      pending.completer.completeError(
+        DioException(
+          requestOptions: requestOptions,
+          error: payload,
+          type: DioExceptionType.connectionError,
+        ),
+      );
+      return;
+    }
+    if (status >= 400) {
+      pending.completer.completeError(
+        DioException(
+          requestOptions: requestOptions,
+          response: Response<List<int>>(
+            requestOptions: requestOptions,
+            statusCode: status,
+          ),
+          type: DioExceptionType.badResponse,
+        ),
+      );
+      return;
+    }
+    pending.completer.complete(payload);
   }
 
   void _handleResult(List<dynamic> args) {
@@ -651,6 +783,15 @@ class WebViewFetchTransport implements PaheTransport {
       }
     }
     _pending.clear();
+    for (final pending in _mediaPending.values) {
+      if (!pending.completer.isCompleted) {
+        pending.completer.completeError(_cancelled(pending.uri));
+      }
+    }
+    _mediaPending.clear();
+    _mediaPageFuture = null;
+    _mediaPageTarget = null;
+    _mediaPageLoading = false;
     final image = _imageCompleter;
     if (image != null && !image.isCompleted) {
       image.completeError(_cancelled(Uri.parse(kTargetUrl)));

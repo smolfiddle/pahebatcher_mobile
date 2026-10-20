@@ -1,0 +1,274 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pahebatcher/domain/models/audio_variant.dart';
+import 'package:pahebatcher/domain/models/stream_info.dart';
+import 'package:pahebatcher/services/hls_proxy.dart';
+
+void main() {
+  final master = Uri.parse(
+    'https://cdn.example.com/show/master.m3u8?token=master',
+  );
+  final variant = Uri.parse(
+    'https://cdn.example.com/show/1080/index.m3u8?token=variant',
+  );
+  final key = Uri.parse('https://cdn.example.com/show/1080/key.bin?token=key');
+  final segment = Uri.parse(
+    'https://cdn.example.com/show/1080/seg1.ts?token=seg',
+  );
+  final headers = {'User-Agent': 'Test UA', 'Referer': 'https://kwik.si/e/abc'};
+
+  StreamInfo stream() => StreamInfo(
+    m3u8Url: master,
+    audio: AudioVariant.sub,
+    headers: headers,
+    resolvedAt: DateTime(2026, 10, 20),
+  );
+
+  Future<({HttpClientResponse response, Uint8List body})> get(
+    HttpClient client,
+    Uri uri, {
+    String? range,
+  }) async {
+    final request = await client.getUrl(uri);
+    if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
+    final response = await request.close();
+    final builder = BytesBuilder(copy: false);
+    await response.forEach(builder.add);
+    return (response: response, body: builder.takeBytes());
+  }
+
+  test('rewrites playlists and proxies keys and segments', () async {
+    final calls = <Uri>[];
+    final client = HttpClient();
+    addTearDown(client.close);
+    final proxy = HlsProxyServer(
+      fetch: (uri, requestedHeaders, cancelToken) async {
+        calls.add(uri);
+        expect(requestedHeaders, equals(headers));
+        if (uri == master) {
+          return Uint8List.fromList(
+            utf8.encode(
+              '#EXTM3U\n'
+              '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1920x1080\n'
+              '1080/index.m3u8?token=variant\n',
+            ),
+          );
+        }
+        if (uri == variant) {
+          return Uint8List.fromList(
+            utf8.encode(
+              '#EXTM3U\n'
+              '#EXT-X-VERSION:3\n'
+              '#EXT-X-KEY:METHOD=AES-128,URI="key.bin?token=key"\n'
+              '#EXTINF:4.0,\n'
+              'seg1.ts?token=seg\n'
+              '#EXT-X-ENDLIST\n',
+            ),
+          );
+        }
+        if (uri == key) {
+          return Uint8List.fromList(List<int>.generate(16, (i) => i));
+        }
+        if (uri == segment) {
+          return Uint8List.fromList(List<int>.generate(10, (i) => i));
+        }
+        fail('unexpected upstream request: $uri');
+      },
+    );
+    addTearDown(proxy.stop);
+
+    final local = await proxy.start(stream());
+
+    expect(local.host, '127.0.0.1');
+    expect(local.pathSegments.first, matches(RegExp(r'^[0-9a-f]{32}$')));
+    final root = await get(client, local);
+    expect(root.response.statusCode, HttpStatus.ok);
+    expect(
+      root.response.headers.contentType?.mimeType,
+      'application/vnd.apple.mpegurl',
+    );
+    final rootText = utf8.decode(root.body);
+    expect(rootText, contains('http://127.0.0.1:${local.port}/'));
+
+    final variantLine = rootText
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty && !line.startsWith('#'));
+    final variantLocal = Uri.parse(variantLine);
+    final media = await get(client, variantLocal);
+    final mediaText = utf8.decode(media.body);
+    expect(media.response.statusCode, HttpStatus.ok);
+
+    final keyUri = RegExp(r'URI="([^"]+)"').firstMatch(mediaText)!.group(1)!;
+    expect(keyUri, startsWith('http://127.0.0.1:${local.port}/'));
+    final keyLocal = Uri.parse(keyUri);
+    final segmentLine = mediaText
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty && !line.startsWith('#'));
+    final segmentLocal = Uri.parse(segmentLine);
+    expect(segmentLocal.query, isEmpty);
+
+    final segmentBody = await get(client, segmentLocal);
+    expect(segmentBody.response.statusCode, HttpStatus.ok);
+    expect(segmentBody.response.headers.contentType?.mimeType, 'video/mp2t');
+    expect(segmentBody.body, List<int>.generate(10, (i) => i));
+
+    final ranged = await get(client, segmentLocal, range: 'bytes=2-5');
+    expect(ranged.response.statusCode, HttpStatus.partialContent);
+    expect(ranged.body, [2, 3, 4, 5]);
+    expect(
+      ranged.response.headers.value(HttpHeaders.contentRangeHeader),
+      'bytes 2-5/10',
+    );
+
+    final keyBody = await get(client, keyLocal);
+    expect(keyBody.response.statusCode, HttpStatus.ok);
+    expect(keyBody.body, List<int>.generate(16, (i) => i));
+
+    expect(calls, [master, variant, segment, segment, key]);
+
+    final missing = await get(
+      client,
+      Uri.parse('http://127.0.0.1:${local.port}/not-a-stream'),
+    );
+    expect(missing.response.statusCode, HttpStatus.notFound);
+  });
+
+  test('fetches segment requests concurrently', () async {
+    final playlist = Uri.parse('https://cdn.example.com/show/index.m3u8');
+    final started = <String>[];
+    final release = Completer<void>();
+    final client = HttpClient();
+    addTearDown(client.close);
+    final proxy = HlsProxyServer(
+      fetch: (uri, requestedHeaders, cancelToken) async {
+        if (uri == playlist) {
+          return Uint8List.fromList(
+            utf8.encode(
+              '#EXTM3U\n'
+              '#EXTINF:4.0,\n'
+              'seg1.ts\n'
+              '#EXTINF:4.0,\n'
+              'seg2.ts\n'
+              '#EXT-X-ENDLIST\n',
+            ),
+          );
+        }
+        started.add(uri.path);
+        await release.future;
+        return Uint8List.fromList([1, 2, 3]);
+      },
+    );
+    addTearDown(proxy.stop);
+
+    final local = await proxy.start(
+      StreamInfo(
+        m3u8Url: playlist,
+        audio: AudioVariant.sub,
+        headers: headers,
+        resolvedAt: DateTime(2026, 10, 20),
+      ),
+    );
+    final root = await get(client, local);
+    final segments = utf8
+        .decode(root.body)
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty && !line.startsWith('#'))
+        .map(Uri.parse)
+        .toList();
+
+    final first = get(client, segments[0]);
+    final second = get(client, segments[1]);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(started, hasLength(2));
+
+    release.complete();
+    final responses = await Future.wait([first, second]);
+    expect(responses.map((value) => value.response.statusCode), [200, 200]);
+  });
+
+  test('rotates the token for each stream', () async {
+    final proxy = HlsProxyServer(
+      fetch: (uri, headers, cancelToken) async =>
+          Uint8List.fromList(utf8.encode('#EXTM3U\n#EXT-X-ENDLIST\n')),
+    );
+    addTearDown(proxy.stop);
+
+    final first = await proxy.start(stream());
+    final second = await proxy.start(stream());
+
+    expect(first.path, isNot(second.path));
+  });
+
+  test('starts and stops the keep-alive with the server', () async {
+    var started = 0;
+    var stopped = 0;
+    final proxy = HlsProxyServer(
+      fetch: (uri, headers, cancelToken) async =>
+          Uint8List.fromList(utf8.encode('#EXTM3U\n#EXT-X-ENDLIST\n')),
+      onStarted: (value) async {
+        started++;
+        expect(value.title, 'Episode 3');
+      },
+      onStopped: () async => stopped++,
+    );
+    addTearDown(proxy.stop);
+
+    await proxy.start(
+      StreamInfo(
+        m3u8Url: master,
+        audio: AudioVariant.sub,
+        headers: headers,
+        resolvedAt: DateTime(2026, 10, 20),
+        title: 'Episode 3',
+      ),
+    );
+    expect(started, 1);
+    expect(stopped, 0);
+
+    await proxy.stop();
+    expect(stopped, 1);
+    await proxy.stop();
+    expect(stopped, 1);
+  });
+
+  test('closes the server when keep-alive startup fails', () async {
+    var stopped = 0;
+    final proxy = HlsProxyServer(
+      fetch: (uri, headers, cancelToken) async =>
+          Uint8List.fromList(utf8.encode('#EXTM3U\n#EXT-X-ENDLIST\n')),
+      onStarted: (value) async => throw StateError('service denied'),
+      onStopped: () async => stopped++,
+    );
+    addTearDown(proxy.stop);
+
+    await expectLater(proxy.start(stream()), throwsStateError);
+
+    expect(proxy.localUri, isNull);
+    expect(stopped, 0);
+  });
+
+  test('stops itself after the idle timeout', () async {
+    final proxy = HlsProxyServer(
+      fetch: (uri, headers, cancelToken) async =>
+          Uint8List.fromList(utf8.encode('#EXTM3U\n#EXT-X-ENDLIST\n')),
+      idleTimeout: const Duration(milliseconds: 40),
+      checkInterval: const Duration(milliseconds: 10),
+    );
+    addTearDown(proxy.stop);
+
+    await proxy.start(stream());
+    expect(proxy.localUri, isNotNull);
+
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+
+    expect(proxy.localUri, isNull);
+  });
+}

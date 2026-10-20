@@ -1,7 +1,9 @@
 package com.pahebatcher.pahebatcher
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.ContentValues
+import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,9 +18,13 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 
+private const val MPV_PACKAGE = "is.xyz.mpv"
+
 class MainActivity : FlutterActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private var pendingSavePath: String? = null
+    private var pendingSaveFolder: String? = null
+    private var pendingSaveMime: String? = null
     private var pendingSaveResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -27,8 +33,28 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "open" -> openFile(call.argument<String>("uri"), result)
-                    "saveDownload" -> saveDownload(call.argument<String>("path"), result)
+                    "openStream" -> openStream(
+                        call.argument<String>("uri"),
+                        result,
+                    )
+                    "saveDownload" -> saveDownload(
+                        call.argument<String>("path"),
+                        call.argument<String>("folder"),
+                        call.argument<String>("mimeType"),
+                        result,
+                    )
                     "deleteDownload" -> deleteDownload(call.argument<String>("uri"), result)
+                    else -> result.notImplemented()
+                }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pahebatcher/stream")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startStreamService" -> startStreamService(
+                        call.argument<String>("title"),
+                        result,
+                    )
+                    "stopStreamService" -> stopStreamService(result)
                     else -> result.notImplemented()
                 }
             }
@@ -37,6 +63,26 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         executor.shutdown()
         super.onDestroy()
+    }
+
+    private fun startStreamService(title: String?, result: MethodChannel.Result) {
+        try {
+            val intent = Intent(this, StreamService::class.java)
+                .putExtra(StreamService.EXTRA_TITLE, title)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("stream_service_failed", error.message, null)
+        }
+    }
+
+    private fun stopStreamService(result: MethodChannel.Result) {
+        stopService(Intent(this, StreamService::class.java))
+        result.success(true)
     }
 
     private fun openFile(location: String?, result: MethodChannel.Result) {
@@ -74,7 +120,34 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun saveDownload(path: String?, result: MethodChannel.Result) {
+    private fun openStream(location: String?, result: MethodChannel.Result) {
+        val uri = location?.let { Uri.parse(it) }
+        if (uri == null || (uri.scheme != "http" && uri.scheme != "https")) {
+            result.error("bad_args", "Missing stream URL", null)
+            return
+        }
+        try {
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "video/*")
+                setPackage(MPV_PACKAGE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(view)
+            result.success(true)
+        } catch (error: ActivityNotFoundException) {
+            result.error("player_missing", "Install mpv to stream", null)
+        } catch (error: Exception) {
+            result.error("open_failed", error.message, null)
+        }
+    }
+
+    private fun saveDownload(
+        path: String?,
+        folder: String?,
+        mimeType: String?,
+        result: MethodChannel.Result,
+    ) {
         if (path == null) {
             result.error("bad_args", "Missing file path", null)
             return
@@ -84,6 +157,8 @@ class MainActivity : FlutterActivity() {
             PackageManager.PERMISSION_GRANTED
         ) {
             pendingSavePath = path
+            pendingSaveFolder = folder
+            pendingSaveMime = mimeType
             pendingSaveResult = result
             requestPermissions(
                 arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
@@ -96,9 +171,14 @@ class MainActivity : FlutterActivity() {
             result.error("missing_file", "File does not exist", null)
             return
         }
+        val safeFolder = sanitizeFolder(folder)
+        val safeMime = when (mimeType) {
+            "image/jpeg" -> "image/jpeg"
+            else -> "video/mp4"
+        }
         executor.execute {
             try {
-                val uri = copyToDownloads(source)
+                val uri = copyToDownloads(source, safeFolder, safeMime)
                 runOnUiThread { result.success(uri.toString()) }
             } catch (error: Exception) {
                 runOnUiThread { result.error("save_failed", error.message, null) }
@@ -106,20 +186,49 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun copyToDownloads(source: File): Uri {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, source.name)
-                put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
-                put(
-                    MediaStore.Downloads.RELATIVE_PATH,
-                    "${Environment.DIRECTORY_DOWNLOADS}/PaheBatcher",
-                )
-                put(MediaStore.Downloads.IS_PENDING, 1)
+    private fun copyToDownloads(
+        source: File,
+        folder: String,
+        mimeType: String,
+    ): Uri {
+        val relativePath = buildString {
+            append(Environment.DIRECTORY_DOWNLOADS)
+            append("/PaheBatcher")
+            if (folder.isNotEmpty()) {
+                append("/")
+                append(folder)
             }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val collection = MediaStore.Downloads.getContentUri(
                 MediaStore.VOLUME_EXTERNAL_PRIMARY,
             )
+            val storedPath = "$relativePath/"
+            val selector =
+                "${MediaStore.Downloads.RELATIVE_PATH}=? AND " +
+                    "${MediaStore.Downloads.DISPLAY_NAME}=?"
+            contentResolver.query(
+                collection,
+                arrayOf(MediaStore.Downloads._ID),
+                selector,
+                arrayOf(storedPath, source.name),
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(0)
+                    contentResolver.delete(
+                        ContentUris.withAppendedId(collection, id),
+                        null,
+                        null,
+                    )
+                }
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, source.name)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, storedPath)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
             val item = contentResolver.insert(collection, values)
                 ?: throw IOException("Could not create Downloads entry")
             contentResolver.openOutputStream(item)?.use { output ->
@@ -135,14 +244,15 @@ class MainActivity : FlutterActivity() {
             Environment.getExternalStoragePublicDirectory(
                 Environment.DIRECTORY_DOWNLOADS,
             ),
-            "PaheBatcher",
+            if (folder.isEmpty()) "PaheBatcher" else "PaheBatcher/$folder",
         )
         if (!directory.exists() && !directory.mkdirs()) {
-            throw IOException("Could not create Download/PaheBatcher")
+            throw IOException("Could not create Download/PaheBatcher folder")
         }
+        val isImage = mimeType.startsWith("image/")
         var target = File(directory, source.name)
         var suffix = 1
-        while (target.exists()) {
+        while (target.exists() && !isImage) {
             val name = source.nameWithoutExtension
             val extension = source.extension
             target = File(
@@ -151,8 +261,18 @@ class MainActivity : FlutterActivity() {
                 else "$name (${suffix++}).$extension",
             )
         }
-        source.copyTo(target)
+        source.copyTo(target, overwrite = isImage)
         return Uri.fromFile(target)
+    }
+
+    private fun sanitizeFolder(folder: String?): String {
+        if (folder.isNullOrBlank()) return ""
+        return folder
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .replace(Regex("[\\x00-\\x1F]"), "_")
+            .trim()
+            .trim('.')
+            .take(120)
     }
 
     private fun deleteDownload(location: String?, result: MethodChannel.Result) {
@@ -182,12 +302,16 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != STORAGE_REQUEST) return
         val path = pendingSavePath
+        val folder = pendingSaveFolder
+        val mimeType = pendingSaveMime
         val result = pendingSaveResult
         pendingSavePath = null
+        pendingSaveFolder = null
+        pendingSaveMime = null
         pendingSaveResult = null
         if (path == null || result == null) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            saveDownload(path, result)
+            saveDownload(path, folder, mimeType, result)
         } else {
             result.error("permission_denied", "Storage permission denied", null)
         }

@@ -1,0 +1,332 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+
+import '../domain/models/stream_info.dart';
+
+typedef HlsFetch =
+    Future<Uint8List> Function(
+      Uri uri,
+      Map<String, String> headers,
+      CancelToken cancelToken,
+    );
+
+/// Serves one resolved HLS stream on loopback and proxies every request
+/// upstream with the stream's headers. External players cannot receive the
+/// AnimePahe/Kwik Referer or UA through an Android intent, so they connect to
+/// this server instead (port of the CLI stream proxy).
+///
+/// Every path carries a random token so another local app cannot guess the
+/// stream URL. The server stops itself after [idleTimeout] without requests or
+/// [maxLifetime] in total, whichever comes first.
+class HlsProxyServer {
+  HlsProxyServer({
+    required HlsFetch fetch,
+    this.idleTimeout = const Duration(minutes: 30),
+    this.maxLifetime = const Duration(hours: 4),
+    this.checkInterval = const Duration(seconds: 30),
+    this.onStarted,
+    this.onStopped,
+  }) : _fetch = fetch;
+
+  static final RegExp _uriAttribute = RegExp(r'''URI="([^"]+)"''');
+  static final Random _random = Random.secure();
+
+  final HlsFetch _fetch;
+  final Duration idleTimeout;
+  final Duration maxLifetime;
+  final Duration checkInterval;
+  final Future<void> Function(StreamInfo stream)? onStarted;
+  final Future<void> Function()? onStopped;
+  final Map<String, _Route> _byPath = {};
+  final Map<String, String> _byUpstream = {};
+  final Map<String, List<int>> _playlists = {};
+
+  HttpServer? _server;
+  Timer? _watchdog;
+  CancelToken? _cancel;
+  Map<String, String> _headers = const {};
+  Uri? _localUri;
+  String _token = '';
+  DateTime? _startedAt;
+  DateTime? _lastRequestAt;
+  bool _keepAliveActive = false;
+  int _nextId = 0;
+
+  Uri? get localUri => _localUri;
+
+  Future<Uri> start(StreamInfo stream) async {
+    await stop();
+    final cancel = CancelToken();
+    _cancel = cancel;
+    _headers = stream.headers;
+    _token = _newToken();
+    _startedAt = DateTime.now();
+    _lastRequestAt = _startedAt;
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server = server;
+    try {
+      final rootPath = _register(stream.m3u8Url, extension: '.m3u8');
+      final body = await _loadPlaylist(stream.m3u8Url, cancel);
+      _playlists[rootPath] = body;
+      final local = Uri.parse('http://127.0.0.1:${server.port}$rootPath');
+      _localUri = local;
+      server.listen(
+        _handle,
+        onError: (Object _) {
+          // A failing request is answered by _handle; keep serving.
+        },
+      );
+      _watchdog = Timer.periodic(checkInterval, (_) => _checkExpiry());
+      final onStarted = this.onStarted;
+      if (onStarted != null) {
+        await onStarted(stream);
+        _keepAliveActive = true;
+      }
+      return local;
+    } catch (_) {
+      await stop();
+      rethrow;
+    }
+  }
+
+  Future<void> stop() async {
+    _watchdog?.cancel();
+    _watchdog = null;
+    final keepAlive = _keepAliveActive;
+    _keepAliveActive = false;
+    final cancel = _cancel;
+    _cancel = null;
+    cancel?.cancel();
+    final server = _server;
+    _server = null;
+    _localUri = null;
+    _headers = const {};
+    _byPath.clear();
+    _byUpstream.clear();
+    _playlists.clear();
+    _token = '';
+    _startedAt = null;
+    _lastRequestAt = null;
+    _nextId = 0;
+    if (server != null) {
+      await server.close(force: true);
+    }
+    if (keepAlive) {
+      try {
+        await onStopped?.call();
+      } catch (_) {
+        // Cleanup must not fail a stream teardown.
+      }
+    }
+  }
+
+  void _checkExpiry() {
+    final started = _startedAt;
+    final last = _lastRequestAt;
+    if (started == null || last == null) return;
+    final now = DateTime.now();
+    if (now.difference(started) >= maxLifetime ||
+        now.difference(last) >= idleTimeout) {
+      unawaited(stop());
+    }
+  }
+
+  Future<void> _handle(HttpRequest request) async {
+    _lastRequestAt = DateTime.now();
+    final response = request.response;
+    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    try {
+      if (request.method != 'GET' && request.method != 'HEAD') {
+        response.statusCode = HttpStatus.methodNotAllowed;
+        await response.close();
+        return;
+      }
+      final route = _byPath[request.uri.path];
+      if (route == null) {
+        response.statusCode = HttpStatus.notFound;
+        await response.close();
+        return;
+      }
+
+      if (route.playlist) {
+        final body =
+            _playlists[request.uri.path] ??
+            await _loadPlaylist(route.upstream, _cancel!);
+        _playlists[request.uri.path] = body;
+        response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType(
+            'application',
+            'vnd.apple.mpegurl',
+          )
+          ..headers.contentLength = body.length;
+        if (request.method == 'GET') response.add(body);
+        await response.close();
+        return;
+      }
+
+      final bytes = await _fetch(route.upstream, _headers, _cancel!);
+      _writeBytes(request, response, bytes, route.contentType);
+      await response.close();
+    } catch (_) {
+      response.statusCode = HttpStatus.badGateway;
+      await response.close();
+    }
+  }
+
+  void _writeBytes(
+    HttpRequest request,
+    HttpResponse response,
+    Uint8List bytes,
+    ContentType contentType,
+  ) {
+    response.headers
+      ..contentType = contentType
+      ..set(HttpHeaders.acceptRangesHeader, 'bytes');
+    final range = request.method == 'GET'
+        ? _parseRange(request.headers.value(HttpHeaders.rangeHeader), bytes)
+        : null;
+    if (range != null) {
+      final slice = bytes.sublist(range.start, range.end + 1);
+      response
+        ..statusCode = HttpStatus.partialContent
+        ..headers.contentLength = slice.length
+        ..headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes ${range.start}-${range.end}/${bytes.length}',
+        );
+      response.add(slice);
+      return;
+    }
+    response
+      ..statusCode = HttpStatus.ok
+      ..headers.contentLength = bytes.length;
+    if (request.method == 'GET') response.add(bytes);
+  }
+
+  ({int start, int end})? _parseRange(String? header, List<int> bytes) {
+    if (header == null || bytes.isEmpty) return null;
+    final match = RegExp(r'^bytes=(\d*)-(\d*)$').firstMatch(header.trim());
+    if (match == null) return null;
+    final startText = match.group(1) ?? '';
+    final endText = match.group(2) ?? '';
+    int start;
+    int end;
+    if (startText.isEmpty) {
+      final suffix = int.tryParse(endText);
+      if (suffix == null) return null;
+      start = bytes.length - suffix;
+      end = bytes.length - 1;
+    } else {
+      start = int.tryParse(startText) ?? -1;
+      end = endText.isEmpty ? bytes.length - 1 : int.tryParse(endText) ?? -1;
+    }
+    if (start < 0 || end < start || start >= bytes.length) return null;
+    return (start: start, end: end.clamp(0, bytes.length - 1));
+  }
+
+  Future<List<int>> _loadPlaylist(Uri upstream, CancelToken cancel) async {
+    final bytes = await _fetch(upstream, _headers, cancel);
+    final text = utf8.decode(bytes, allowMalformed: true);
+    if (!text.contains('#EXTM3U')) {
+      throw const FormatException('Not an HLS playlist');
+    }
+    return _rewrite(text, upstream);
+  }
+
+  List<int> _rewrite(String text, Uri base) {
+    final lines = text.split('\n');
+    for (var index = 0; index < lines.length; index++) {
+      final raw = lines[index];
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('#')) {
+        if (!line.contains('URI="')) continue;
+        lines[index] = raw.replaceAllMapped(_uriAttribute, (match) {
+          final resolved = base.resolve(match.group(1)!);
+          return 'URI="${_localUrl(_registerUri(resolved))}"';
+        });
+        continue;
+      }
+      lines[index] = _localUrl(_registerUri(base.resolve(line)));
+    }
+    return utf8.encode(lines.join('\n'));
+  }
+
+  String _localUrl(String path) {
+    final server = _server;
+    if (server == null) throw StateError('Proxy is not running');
+    return 'http://127.0.0.1:${server.port}$path';
+  }
+
+  String _registerUri(Uri upstream) {
+    final extension = _extensionOf(upstream);
+    final local = _byUpstream[upstream.toString()];
+    if (local != null) return local;
+    return _register(upstream, extension: extension);
+  }
+
+  String _register(Uri upstream, {required String extension}) {
+    final key = upstream.toString();
+    final existing = _byUpstream[key];
+    if (existing != null) return existing;
+    final path = '/$_token/${_nextId++}$extension';
+    _byPath[path] = _Route(
+      upstream: upstream,
+      playlist: extension == '.m3u8' || extension == '.m3u',
+      contentType: _contentType(extension),
+    );
+    _byUpstream[key] = path;
+    return path;
+  }
+
+  static String _newToken() {
+    final bytes = List<int>.generate(16, (_) => _random.nextInt(256));
+    return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static String _extensionOf(Uri uri) {
+    final path = uri.path.toLowerCase();
+    for (final extension in const [
+      '.m3u8',
+      '.m3u',
+      '.ts',
+      '.m4s',
+      '.mp4',
+      '.key',
+      '.aac',
+      '.vtt',
+    ]) {
+      if (path.endsWith(extension)) return extension;
+    }
+    return '.bin';
+  }
+
+  static ContentType _contentType(String extension) {
+    return switch (extension) {
+      '.m3u8' || '.m3u' => ContentType('application', 'vnd.apple.mpegurl'),
+      '.ts' => ContentType('video', 'mp2t'),
+      '.m4s' || '.mp4' => ContentType('video', 'mp4'),
+      '.aac' => ContentType('audio', 'aac'),
+      '.vtt' => ContentType('text', 'vtt'),
+      _ => ContentType.binary,
+    };
+  }
+}
+
+class _Route {
+  const _Route({
+    required this.upstream,
+    required this.playlist,
+    required this.contentType,
+  });
+
+  final Uri upstream;
+  final bool playlist;
+  final ContentType contentType;
+}

@@ -4,35 +4,54 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/repositories/animepahe_repository.dart';
 import '../../domain/errors.dart';
 import '../../domain/models/anime.dart';
+import '../../domain/models/audio_variant.dart';
 import 'network_providers.dart';
 
 class AnimeDetailState {
   const AnimeDetailState({
     this.detail,
+    this.audioAvailability,
     this.loadingInitial = false,
     this.loadingMore = false,
     this.error,
-    this.ascending = false,
+    this.ascending = true,
   });
 
   final AnimeDetail? detail;
+
+  /// Audio exposed by the play page. The release feed can list only one audio
+  /// even when the episode page publishes SUB and DUB.
+  final Set<AudioVariant>? audioAvailability;
   final bool loadingInitial;
   final bool loadingMore;
   final AppException? error;
   final bool ascending;
 
+  List<AudioVariant> get availableAudio {
+    final feed = detail?.availableAudio;
+    final probed = audioAvailability;
+    if (feed == null && probed == null) return const [];
+    final available = <AudioVariant>{...?feed, ...?probed}.toList()
+      ..sort((a, b) => a.index.compareTo(b.index));
+    return available;
+  }
+
   List<AnimeRelease> get visibleReleases {
-    final releases = [...?detail?.releases];
-    releases.sort((a, b) {
-      final byNumber = a.number.compareTo(b.number);
-      if (byNumber != 0) return byNumber;
-      return a.audio.index.compareTo(b.audio.index);
-    });
+    final byNumber = <int, AnimeRelease>{};
+    for (final release in [...?detail?.releases]) {
+      final current = byNumber[release.number];
+      if (current == null || release.audio.index < current.audio.index) {
+        byNumber[release.number] = release;
+      }
+    }
+    final releases = byNumber.values.toList();
+    releases.sort((a, b) => a.number.compareTo(b.number));
     return ascending ? releases : releases.reversed.toList();
   }
 
   AnimeDetailState copyWith({
     AnimeDetail? detail,
+    Set<AudioVariant>? audioAvailability,
     bool? loadingInitial,
     bool? loadingMore,
     AppException? error,
@@ -41,6 +60,7 @@ class AnimeDetailState {
   }) {
     return AnimeDetailState(
       detail: detail ?? this.detail,
+      audioAvailability: audioAvailability ?? this.audioAvailability,
       loadingInitial: loadingInitial ?? this.loadingInitial,
       loadingMore: loadingMore ?? this.loadingMore,
       error: clearError ? null : (error ?? this.error),
@@ -86,10 +106,10 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
       final merged = initial || state.detail == null
           ? next
           : state.detail!.appendPage(next);
-      state = AnimeDetailState(
-        detail: merged,
-        ascending: state.ascending,
-      );
+      state = AnimeDetailState(detail: merged, ascending: state.ascending);
+      if (initial && merged.releases.isNotEmpty) {
+        await _probeAvailability(merged.releases.first, token);
+      }
     } on DioException catch (error) {
       if (!mounted || CancelToken.isCancel(error)) return;
       state = state.copyWith(
@@ -109,6 +129,24 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
 
   void setAscending(bool ascending) {
     state = state.copyWith(ascending: ascending);
+  }
+
+  Future<void> _probeAvailability(
+    AnimeRelease release,
+    CancelToken token,
+  ) async {
+    try {
+      final available = await _repository.availableAudio(
+        release,
+        cancel: token,
+      );
+      if (!mounted || token.isCancelled) return;
+      state = state.copyWith(audioAvailability: available);
+    } on DioException {
+      // Availability is optional; the release feed remains the fallback.
+    } on AppException {
+      // Same: do not fail episode browsing for a probe.
+    }
   }
 
   @override

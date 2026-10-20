@@ -10,6 +10,7 @@ import '../providers/anime_detail_providers.dart';
 import '../providers/config_providers.dart';
 import '../providers/download_providers.dart';
 import '../providers/network_providers.dart';
+import '../providers/stream_providers.dart';
 import '../widgets/anime_poster.dart';
 import '../widgets/error_view.dart';
 
@@ -47,20 +48,27 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   }
 
   Future<void> _queueSelected() async {
-    final releases = _state()
-        .visibleReleases
+    final releases = _state().visibleReleases
         .where((release) => _selected.contains(release.sessionId))
         .toList();
     if (releases.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
+    final audio =
+        ref.read(configControllerProvider).valueOrNull?.audio ??
+        AudioVariant.sub;
     try {
       final repository = await ref.read(downloadRepositoryProvider.future);
+      final queued = <String>{};
       for (final release in releases) {
-        await repository.enqueue(widget.anime, release);
+        final task = await repository.enqueue(
+          widget.anime,
+          release.copyWith(audio: audio),
+        );
+        queued.add(task.taskId);
       }
       _clearSelection();
       messenger.showSnackBar(
-        SnackBar(content: Text('Queued ${releases.length} episodes')),
+        SnackBar(content: Text('Queued ${queued.length} episodes')),
       );
     } on AppException catch (error) {
       messenger.showSnackBar(
@@ -111,10 +119,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     final detail = state.detail;
     if (detail == null) {
       if (state.error != null) {
-        return ErrorView(
-          error: state.error!,
-          onRetry: controller.loadInitial,
-        );
+        return ErrorView(error: state.error!, onRetry: controller.loadInitial);
       }
       return const Center(child: CircularProgressIndicator());
     }
@@ -122,7 +127,11 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     final releases = state.visibleReleases;
     return Column(
       children: [
-        _Header(anime: widget.anime, detail: detail),
+        _Header(
+          anime: widget.anime,
+          detail: detail,
+          audioVariants: state.availableAudio,
+        ),
         _OrderBar(
           ascending: state.ascending,
           episodeCount: releases.length,
@@ -171,10 +180,15 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.anime, required this.detail});
+  const _Header({
+    required this.anime,
+    required this.detail,
+    required this.audioVariants,
+  });
 
   final Anime anime;
   final AnimeDetail detail;
+  final List<AudioVariant> audioVariants;
 
   @override
   Widget build(BuildContext context) {
@@ -189,10 +203,7 @@ class _Header extends StatelessWidget {
             child: SizedBox(
               width: 88,
               height: 124,
-              child: AnimePoster(
-                url: anime.posterUrl,
-                title: anime.title,
-              ),
+              child: AnimePoster(url: anime.posterUrl, title: anime.title),
             ),
           ),
           const SizedBox(width: 12),
@@ -216,7 +227,7 @@ class _Header extends StatelessWidget {
                 Wrap(
                   spacing: 6,
                   children: [
-                    for (final audio in detail.availableAudio)
+                    for (final audio in audioVariants)
                       Chip(
                         visualDensity: VisualDensity.compact,
                         label: Text(audio.label.toUpperCase()),
@@ -290,16 +301,34 @@ class _ReleaseTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final task = ref.watch(downloadTaskIndexProvider)[
-        episodeDownloadKey(anime.sessionId, release.number, release.audio)];
+    final taskIndex = ref.watch(downloadTaskIndexProvider);
+    final episodeTasks = <DownloadTask>[];
+    for (final audio in AudioVariant.values) {
+      final task =
+          taskIndex[episodeDownloadKey(anime.sessionId, release.number, audio)];
+      if (task != null) episodeTasks.add(task);
+    }
+    DownloadTask? task;
+    for (final candidate in episodeTasks) {
+      if (candidate.state == TaskState.completed) {
+        task = candidate;
+        break;
+      }
+    }
+    if (task == null) {
+      for (final candidate in episodeTasks) {
+        if (!candidate.isTerminal) {
+          task = candidate;
+          break;
+        }
+      }
+    }
+    task ??= episodeTasks.isEmpty ? null : episodeTasks.first;
     final playablePath = task?.state == TaskState.completed
         ? task?.outputPath?.toString()
         : null;
-
     final subtitle = [
-      if (release.fansub != null && release.fansub!.isNotEmpty)
-        release.fansub!,
-      release.audio.label.toUpperCase(),
+      if (release.fansub != null && release.fansub!.isNotEmpty) release.fansub!,
       if (task != null) _stateLabel(task.state),
     ].join(' \u00b7 ');
 
@@ -309,9 +338,7 @@ class _ReleaseTile extends ConsumerWidget {
       onLongPress: onToggle,
       onTap: selecting
           ? onToggle
-          : playablePath == null
-              ? null
-              : () => _play(context, ref, playablePath),
+          : () => _showEpisodeActions(context, ref, playablePath),
       leading: selecting
           ? Checkbox(value: selected, onChanged: (_) => onToggle())
           : CircleAvatar(
@@ -330,21 +357,7 @@ class _ReleaseTile extends ConsumerWidget {
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(subtitle),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _DownloadAction(anime: anime, release: release, task: task),
-          IconButton(
-            tooltip: playablePath == null
-                ? 'Play after download'
-                : 'Play episode',
-            icon: const Icon(Icons.play_circle_outline),
-            onPressed: playablePath == null
-                ? null
-                : () => _play(context, ref, playablePath),
-          ),
-        ],
-      ),
+      trailing: _DownloadAction(anime: anime, release: release, task: task),
     );
   }
 
@@ -369,11 +382,7 @@ class _ReleaseTile extends ConsumerWidget {
     }
   }
 
-  Future<void> _play(
-    BuildContext context,
-    WidgetRef ref,
-    String path,
-  ) async {
+  Future<void> _play(BuildContext context, WidgetRef ref, String path) async {
     final messenger = ScaffoldMessenger.of(context);
     final result = await ref.read(externalPlayerProvider).openFile(path);
     if (!result.ok && context.mounted) {
@@ -381,6 +390,198 @@ class _ReleaseTile extends ConsumerWidget {
         SnackBar(content: Text('Player: ${result.message ?? 'unavailable'}')),
       );
     }
+  }
+
+  Future<void> _showEpisodeActions(
+    BuildContext context,
+    WidgetRef ref,
+    String? playablePath,
+  ) async {
+    final action = await showModalBottomSheet<_EpisodeAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (playablePath != null)
+              ListTile(
+                key: const ValueKey('episode-play'),
+                leading: const Icon(Icons.play_circle_outline),
+                title: const Text('Play downloaded'),
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_EpisodeAction.play),
+              ),
+            ListTile(
+              key: const ValueKey('episode-stream'),
+              leading: const Icon(Icons.live_tv_outlined),
+              title: const Text('Stream'),
+              subtitle: const Text('Open in mpv'),
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(_EpisodeAction.stream),
+            ),
+            ListTile(
+              key: const ValueKey('episode-download'),
+              leading: const Icon(Icons.download_outlined),
+              title: const Text('Download'),
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(_EpisodeAction.download),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    switch (action) {
+      case _EpisodeAction.play:
+        if (playablePath != null) {
+          await _play(context, ref, playablePath);
+        }
+      case _EpisodeAction.stream:
+        await _stream(context, ref);
+      case _EpisodeAction.download:
+        await _enqueueEpisode(context, ref, anime, release);
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _stream(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final config = ref.read(configControllerProvider).valueOrNull;
+    final qualityLabel = config?.quality.label ?? '1080p';
+    final quality =
+        int.tryParse(RegExp(r'\d+').firstMatch(qualityLabel)?.group(0) ?? '') ??
+        1080;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Text('Resolving E${release.number} stream\u2026'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    try {
+      final stream = await ref
+          .read(animePaheRepositoryProvider)
+          .resolveStream(
+            release.copyWith(audio: config?.audio ?? AudioVariant.sub),
+            quality: quality,
+          );
+      final proxy = ref.read(hlsProxyProvider);
+      final local = await proxy.start(stream);
+      if (!context.mounted) {
+        await proxy.stop();
+        return;
+      }
+      Navigator.of(context, rootNavigator: true).pop();
+      final result = await ref
+          .read(externalPlayerProvider)
+          .openStream(local.toString());
+      if (!result.ok) {
+        await proxy.stop();
+        if (context.mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text('Stream: ${result.message ?? 'unavailable'}'),
+            ),
+          );
+        }
+      }
+    } on AppException catch (error) {
+      if (context.mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        messenger.showSnackBar(
+          SnackBar(content: Text('Stream failed: ${error.message}')),
+        );
+      }
+    } on Exception {
+      if (context.mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        messenger.showSnackBar(const SnackBar(content: Text('Stream failed')));
+      }
+    }
+  }
+}
+
+enum _EpisodeAction { play, stream, download }
+
+Future<void> _enqueueEpisode(
+  BuildContext context,
+  WidgetRef ref,
+  Anime anime,
+  AnimeRelease release,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final repository = await ref.read(downloadRepositoryProvider.future);
+    var available = <AudioVariant>{release.audio};
+    try {
+      available = await ref
+          .read(animePaheRepositoryProvider)
+          .availableAudio(release);
+    } on AppException {
+      // Availability is a convenience: fall back to the listed audio.
+    }
+    final preferred =
+        ref.read(configControllerProvider).valueOrNull?.audio ??
+        AudioVariant.sub;
+    var audio = available.contains(preferred)
+        ? preferred
+        : available.contains(release.audio)
+        ? release.audio
+        : available.first;
+    if (available.length > 1 && context.mounted) {
+      final chosen = await showDialog<AudioVariant>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: Text('Download E${release.number}'),
+          children: [
+            for (final variant in AudioVariant.values)
+              if (available.contains(variant))
+                ListTile(
+                  key: ValueKey('audio-${variant.label}'),
+                  leading: Icon(
+                    variant == audio
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                  ),
+                  title: Text(variant.label.toUpperCase()),
+                  onTap: () => Navigator.of(dialogContext).pop(variant),
+                ),
+          ],
+        ),
+      );
+      if (chosen == null) return;
+      audio = chosen;
+    }
+    await repository.enqueue(anime, release.copyWith(audio: audio));
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Queued E${release.number} '
+          '(${audio.label.toUpperCase()})',
+        ),
+      ),
+    );
+  } on AppException catch (error) {
+    messenger.showSnackBar(
+      SnackBar(content: Text('Queue failed: ${error.message}')),
+    );
   }
 }
 
@@ -438,59 +639,8 @@ class _DownloadAction extends ConsumerWidget {
     );
   }
 
-  Future<void> _enqueue(BuildContext context, WidgetRef ref) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final repository = await ref.read(downloadRepositoryProvider.future);
-      var available = <AudioVariant>{release.audio};
-      try {
-        available = await ref.read(animePaheRepositoryProvider).availableAudio(
-              release,
-            );
-      } on AppException {
-        // Availability is a convenience: fall back to the listed audio.
-      }
-      var audio = available.contains(release.audio)
-          ? release.audio
-          : available.first;
-      if (available.length > 1 && context.mounted) {
-        final chosen = await showDialog<AudioVariant>(
-          context: context,
-          builder: (dialogContext) => SimpleDialog(
-            title: Text('Download E${release.number}'),
-            children: [
-              for (final variant in AudioVariant.values)
-                if (available.contains(variant))
-                  ListTile(
-                    key: ValueKey('audio-${variant.label}'),
-                    leading: Icon(
-                      variant == audio
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked,
-                    ),
-                    title: Text(variant.label.toUpperCase()),
-                    onTap: () => Navigator.of(dialogContext).pop(variant),
-                  ),
-            ],
-          ),
-        );
-        if (chosen == null) return;
-        audio = chosen;
-      }
-      await repository.enqueue(anime, release.copyWith(audio: audio));
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            'Queued E${release.number} '
-            '(${audio.label.toUpperCase()})',
-          ),
-        ),
-      );
-    } on AppException catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Queue failed: ${error.message}')),
-      );
-    }
+  Future<void> _enqueue(BuildContext context, WidgetRef ref) {
+    return _enqueueEpisode(context, ref, anime, release);
   }
 
   Future<void> _resume(
@@ -530,11 +680,7 @@ class _BatchDownloadMenu extends ConsumerWidget {
             final audio =
                 ref.read(configControllerProvider).valueOrNull?.audio ??
                 AudioVariant.sub;
-            _queueMany(
-              context,
-              ref,
-              releases.where((release) => release.audio == audio).toList(),
-            );
+            _queueMany(context, ref, _onePerEpisode(releases, audio));
           case _BatchAction.range:
             _showRangeDialog(context, ref, releases);
         }
@@ -550,6 +696,26 @@ class _BatchDownloadMenu extends ConsumerWidget {
         ),
       ],
     );
+  }
+
+  List<AnimeRelease> _onePerEpisode(
+    List<AnimeRelease> releases,
+    AudioVariant audio,
+  ) {
+    final byNumber = <int, List<AnimeRelease>>{};
+    for (final release in releases) {
+      byNumber.putIfAbsent(release.number, () => []).add(release);
+    }
+    final numbers = byNumber.keys.toList()..sort();
+    return [
+      for (final number in numbers)
+        byNumber[number]!
+            .firstWhere(
+              (release) => release.audio == audio,
+              orElse: () => byNumber[number]!.first,
+            )
+            .copyWith(audio: audio),
+    ];
   }
 
   Future<void> _queueMany(
@@ -627,17 +793,16 @@ class _BatchDownloadMenu extends ConsumerWidget {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  for (final variant in AudioVariant.values)
+                  for (final variant in const [
+                    AudioVariant.sub,
+                    AudioVariant.dub,
+                  ])
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
                         label: Text(variant.label.toUpperCase()),
                         selected: audio == variant,
-                        onSelected: releases.any(
-                          (release) => release.audio == variant,
-                        )
-                            ? (_) => setState(() => audio = variant)
-                            : null,
+                        onSelected: (_) => setState(() => audio = variant),
                       ),
                     ),
                 ],
@@ -665,13 +830,8 @@ class _BatchDownloadMenu extends ConsumerWidget {
     if (from == null || to == null) return;
     final low = from <= to ? from : to;
     final high = from <= to ? to : from;
-    final selected = releases
-        .where(
-          (release) =>
-              release.number >= low &&
-              release.number <= high &&
-              release.audio == audio,
-        )
+    final selected = _onePerEpisode(releases, audio)
+        .where((release) => release.number >= low && release.number <= high)
         .toList();
     if (!context.mounted) return;
     await _queueMany(context, ref, selected);

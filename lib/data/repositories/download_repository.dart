@@ -70,6 +70,13 @@ class DownloadSettings {
 
 typedef DownloadSettingsProvider = DownloadSettings Function();
 
+typedef PublishFile =
+    Future<Uri?> Function(
+      File source, {
+      required String folder,
+      String mimeType,
+    });
+
 class DefaultDownloadRepository implements DownloadRepository {
   DefaultDownloadRepository({
     required AnimePaheRepository animePahe,
@@ -79,7 +86,8 @@ class DefaultDownloadRepository implements DownloadRepository {
     required Directory libraryRoot,
     required DownloadSettingsProvider settings,
     Future<Uint8List> Function(Uint8List ts)? remux,
-    Future<Uri?> Function(File source)? publish,
+    PublishFile? publish,
+    Future<Uint8List?> Function(String url)? posterBytes,
     Future<bool> Function(Uri uri)? deletePublished,
     Future<void> Function(Duration)? sleep,
     Random? random,
@@ -92,6 +100,7 @@ class DefaultDownloadRepository implements DownloadRepository {
        _settings = settings,
        _remux = remux ?? _remuxInIsolate,
        _publish = publish,
+       _posterBytes = posterBytes,
        _deletePublished =
            deletePublished ?? const DownloadDestination().deletePublished,
        _sleep = sleep ?? Future<void>.delayed,
@@ -109,7 +118,8 @@ class DefaultDownloadRepository implements DownloadRepository {
   final Directory _libraryRoot;
   final DownloadSettingsProvider _settings;
   final Future<Uint8List> Function(Uint8List ts) _remux;
-  final Future<Uri?> Function(File source)? _publish;
+  final PublishFile? _publish;
+  final Future<Uint8List?> Function(String url)? _posterBytes;
   final Future<bool> Function(Uri uri) _deletePublished;
   final Future<void> Function(Duration) _sleep;
   final Random _random;
@@ -212,7 +222,8 @@ class DefaultDownloadRepository implements DownloadRepository {
   Future<void> resume(String taskId) async {
     final task = _tasks[taskId];
     if (task == null || _disposed) return;
-    if (task.state == TaskState.completed || task.state == TaskState.cancelled) {
+    if (task.state == TaskState.completed ||
+        task.state == TaskState.cancelled) {
       return;
     }
     // Failed tasks lose their runtime in _fail; recreate it so retry works.
@@ -319,10 +330,9 @@ class DefaultDownloadRepository implements DownloadRepository {
   void _pump() {
     if (_disposed) return;
     final settings = _settings();
-    final queued = _tasks.values
-        .where((task) => task.state == TaskState.queued)
-        .toList()
-      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final queued =
+        _tasks.values.where((task) => task.state == TaskState.queued).toList()
+          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     for (final task in queued) {
       if (_activeCount >= settings.maxParallel) break;
       final runtime = _runtime[task.taskId];
@@ -476,7 +486,10 @@ class DefaultDownloadRepository implements DownloadRepository {
       if (CancelToken.isCancel(error)) {
         final runtime = _runtime[taskId];
         if (runtime != null && !runtime.cancelled && !runtime.paused) {
-          await _fail(taskId, NetworkException('Download cancelled', cause: error));
+          await _fail(
+            taskId,
+            NetworkException('Download cancelled', cause: error),
+          );
         }
         return;
       }
@@ -496,7 +509,8 @@ class DefaultDownloadRepository implements DownloadRepository {
         audio: task.audio,
         playUrl: task.playUrl,
       ),
-      quality: int.tryParse(
+      quality:
+          int.tryParse(
             RegExp(r'\d+').firstMatch(task.qualityLabel)?.group(0) ?? '',
           ) ??
           1080,
@@ -537,14 +551,15 @@ class DefaultDownloadRepository implements DownloadRepository {
         } on ChallengeRequiredException {
           rethrow;
         } on AppException {
-          manifest.segments[index] = (manifest.segments[index] ??
-                  SegmentRecord(
-                    index: index,
-                    bytes: 0,
-                    sha256: '',
-                    state: SegmentState.failed,
-                  ))
-              .copyWith(state: SegmentState.failed);
+          manifest.segments[index] =
+              (manifest.segments[index] ??
+                      SegmentRecord(
+                        index: index,
+                        bytes: 0,
+                        sha256: '',
+                        state: SegmentState.failed,
+                      ))
+                  .copyWith(state: SegmentState.failed);
           await store.writeManifest(manifest);
           _updateProgress(taskId, manifest);
           failure = true;
@@ -552,10 +567,7 @@ class DefaultDownloadRepository implements DownloadRepository {
       }
     }
 
-    final workers = List.generate(
-      runtime.settings.hlsWorkers,
-      (_) => worker(),
-    );
+    final workers = List.generate(runtime.settings.hlsWorkers, (_) => worker());
     await Future.wait(workers);
     if (failure) {
       throw const NetworkException('One or more segments failed');
@@ -649,8 +661,14 @@ class DefaultDownloadRepository implements DownloadRepository {
 
     final publish = _publish;
     if (publish != null) {
-      final published = await publish(target);
+      final folder = _sanitize(task.animeTitle);
+      final published = await publish(
+        target,
+        folder: folder,
+        mimeType: 'video/mp4',
+      );
       if (published != null) {
+        await _publishPoster(task, folder, animeDir);
         try {
           await target.delete();
         } on FileSystemException {
@@ -660,6 +678,34 @@ class DefaultDownloadRepository implements DownloadRepository {
       }
     }
     return target.uri;
+  }
+
+  Future<void> _publishPoster(
+    DownloadTask task,
+    String folder,
+    Directory animeDir,
+  ) async {
+    final posterUrl = task.posterUrl;
+    final fetch = _posterBytes;
+    final publish = _publish;
+    if (posterUrl == null || posterUrl.isEmpty || fetch == null) return;
+    if (publish == null) return;
+
+    final poster = File(p.join(animeDir.path, 'poster.jpg'));
+    try {
+      final bytes = await fetch(posterUrl);
+      if (bytes == null || bytes.isEmpty) return;
+      await poster.writeAsBytes(bytes, flush: true);
+      await publish(poster, folder: folder, mimeType: 'image/jpeg');
+    } on Exception {
+      // The poster is cosmetic; an episode download must still succeed.
+    } finally {
+      try {
+        if (await poster.exists()) await poster.delete();
+      } on FileSystemException {
+        // Best-effort cleanup of the staging poster.
+      }
+    }
   }
 
   Future<void> _fail(String taskId, AppException error) async {

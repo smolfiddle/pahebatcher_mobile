@@ -15,6 +15,7 @@ import '../../services/download_notification_service.dart';
 import '../../services/external_player.dart';
 import 'config_providers.dart';
 import 'network_providers.dart';
+import 'poster_providers.dart';
 
 DownloadSettings settingsFromConfig(AppConfig config) => DownloadSettings(
   qualityLabel: config.quality.label,
@@ -43,7 +44,9 @@ final externalPlayerProvider = Provider<ExternalPlayer>((ref) {
 
 /// Builds the download engine, restores persisted tasks and keeps the
 /// foreground service in sync with the queue (spec 8.3 amendment).
-final downloadRepositoryProvider = FutureProvider<DownloadRepository>((ref) async {
+final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
+  ref,
+) async {
   final config =
       ref.read(configControllerProvider).valueOrNull ?? const AppConfig();
   final support = await getApplicationSupportDirectory();
@@ -73,9 +76,8 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((ref) asyn
     ),
     // Default output goes to the public Download/PaheBatcher folder. A
     // configured outputDir keeps the legacy app-private behaviour.
-    publish: configured.isEmpty
-        ? const DownloadDestination().publish
-        : null,
+    publish: configured.isEmpty ? const DownloadDestination().publish : null,
+    posterBytes: (url) => ref.read(posterLoaderProvider).load(url),
   );
 
   final service = ref.watch(downloadNotificationServiceProvider);

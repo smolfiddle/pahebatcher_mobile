@@ -96,9 +96,7 @@ void main() {
   Future<void> pumpSearch(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          animePaheRepositoryProvider.overrideWithValue(repository),
-        ],
+        overrides: [animePaheRepositoryProvider.overrideWithValue(repository)],
         child: const MaterialApp(home: SearchScreen()),
       ),
     );
@@ -130,7 +128,7 @@ void main() {
     expect(repository.fetchCalls, 1);
   });
 
-  testWidgets('episodes list newest first and toggle order', (tester) async {
+  testWidgets('episodes list oldest first and toggle order', (tester) async {
     await pumpSearch(tester);
     await typeQuery(tester, 'naruto');
     await tester.tap(find.byKey(const ValueKey('anime-card-anime-1')));
@@ -141,12 +139,12 @@ void main() {
         .map((tile) => (tile.key as ValueKey<String>?)?.value)
         .toList();
 
-    expect(tileKeys().first, 'release-ep-2');
+    expect(tileKeys().first, 'release-ep-1');
 
     await tester.tap(find.byKey(const ValueKey('episode-order-toggle')));
     await tester.pump();
 
-    expect(tileKeys().first, 'release-ep-1');
+    expect(tileKeys().first, 'release-ep-2');
   });
 
   testWidgets('empty results show the empty state', (tester) async {
@@ -163,9 +161,6 @@ void main() {
     await typeQuery(tester, 'naruto');
 
     expect(find.text('Browser check required'), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('error-solve-challenge')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('error-solve-challenge')), findsOneWidget);
   });
 }

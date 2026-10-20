@@ -406,6 +406,12 @@ Requirements are traceable and testable. Each carries an ID.
 | FR-4.3 | Episode listing SHALL paginate transparently, prefetching the next page on scroll threshold.      |
 | FR-4.4 | Episodes already downloaded SHALL be visually marked with a completed badge.                      |
 
+**Amendment 2026-10-20 (approved during P3).** The episode list SHALL open in
+ascending order (episode 1 first) by default; the order toggle remains. The
+release feed can list the same episode once per audio session, so the list SHALL
+show one row per episode and expose audio choice through the header chips and
+the episode action sheet.
+
 #### 6.5 Download Orchestration
 
 | ID     | Requirement                                                                                                               |
@@ -747,12 +753,31 @@ await player.setAudioTrack(tracks[index]);
 - Watch for `player.stream.error`.
 - On expiry error: re-run resolution, seek to last known position, resume.
 
-**Amendment 2026-10-20 (approved during P3).** Tapping a completed episode
-(detail row or Downloads tile) SHALL open the downloaded MP4 in the Android app
-chooser, so the user can pick an external player. In-app `media_kit` playback
-remains Phase 4 work. The file is shared through a `FileProvider` authority
-(`<applicationId>.fileprovider`) with a read grant; undownloaded episodes do not
-offer playback.
+**Amendment 2026-10-20 (approved during P3).** Tapping an episode row SHALL open
+an action sheet with Play downloaded (only when a completed copy exists), Stream,
+and Download. Play downloaded opens the MP4 in the Android app chooser, so the
+user can pick an external player. In-app `media_kit` playback remains Phase 4
+work. Downloaded files are shared through a `FileProvider` authority
+(`<applicationId>.fileprovider`) with a read grant.
+Stream resolves the episode with the configured quality and audio, then the app
+starts a tokenized loopback HLS proxy. The proxy fetches the manifest, keys and
+segments through the WebView transport with the stream's Referer and UA,
+rewrites every playlist URI to `127.0.0.1`, and hands the local tokenized URL to
+the same Android app chooser. This supersedes the earlier remote-URL note:
+Android intents cannot carry custom HTTP headers, so proxying is required. The
+proxy binds loopback only, uses 128-bit random path tokens, stops after 30
+minutes without requests or 4 hours in total, and stops on the next stream or
+app teardown. While a stream is active the app SHALL hold a `mediaPlayback`
+foreground service with an ongoing notification, so Android does not freeze the
+cached process and stall the WebView fetches; the service SHALL stop with the
+proxy. The external player must support HLS; in-app playback remains Phase 4.
+
+**Amendment 2026-10-20 (approved during P3, stream player).** Streaming SHALL
+launch mpv (`is.xyz.mpv`) directly instead of the Android app chooser. mpv is
+the only tested and supported HLS stream player; VLC and NextPlayer stall or
+fail on the proxy stream. If mpv is not installed, the app SHALL report that
+mpv is required and stop the proxy. Playing downloaded files keeps the Android
+chooser. This narrows the earlier chooser sentence for streams only.
 
 #### 8.5 Storage Subsystem
 
@@ -782,6 +807,13 @@ with no broad storage permission. The app-private library remains the staging
 area; the staged copy is removed after publishing. Android 9 and below fall back
 to a direct copy with `WRITE_EXTERNAL_STORAGE`. A configured `outputDir` keeps
 the app-private behaviour. Playback and delete operate on the MediaStore URI.
+
+**Amendment 2026-10-20 (approved during P3).** Without a configured `outputDir`,
+episodes SHALL be published under a per-series folder:
+`Download/PaheBatcher/<sanitized series title>/E### - AUDIO.mp4`. The series
+poster SHALL be published beside them as `poster.jpg`; poster failure SHALL NOT
+fail the episode download. Publishing the same filename again replaces the
+existing MediaStore entry.
 
 #### 8.6 Scraping & Kwik Unpacker
 

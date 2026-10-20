@@ -26,16 +26,31 @@ class ExternalPlayer {
     if (uri.scheme == 'file' && !await File(uri.toFilePath()).exists()) {
       return const PlayerOpenResult(ok: false, message: 'File not found');
     }
+    return _open('open', uri, 'No player handled the file');
+  }
+
+  /// Hands a local HLS proxy URL to mpv. mpv is the only supported stream
+  /// player; other players stall or reject the proxy stream (spec 8.4
+  /// amendment, 2026-10-20).
+  Future<PlayerOpenResult> openStream(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return const PlayerOpenResult(ok: false, message: 'Invalid stream URL');
+    }
+    return _open('openStream', uri, 'No player handled the stream');
+  }
+
+  Future<PlayerOpenResult> _open(
+    String method,
+    Uri uri,
+    String noHandlerMessage,
+  ) async {
     try {
-      final opened = await _channel.invokeMethod<bool>(
-        'open',
-        {'uri': uri.toString()},
-      );
+      final opened = await _channel.invokeMethod<bool>(method, {
+        'uri': uri.toString(),
+      });
       if (opened == true) return const PlayerOpenResult(ok: true);
-      return const PlayerOpenResult(
-        ok: false,
-        message: 'No player handled the file',
-      );
+      return PlayerOpenResult(ok: false, message: noHandlerMessage);
     } on PlatformException catch (error) {
       return PlayerOpenResult(
         ok: false,

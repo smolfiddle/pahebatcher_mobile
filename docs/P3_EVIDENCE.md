@@ -109,15 +109,108 @@ NotificationChannel{mId='pahebatcher_downloads', mName=Downloads, ... mImportanc
 - Screenshots: `08-mediaStore-completed.png`, `09-dark-splash.png`,
   `10-content-uri-vlc.png`.
 
+## Addendum (2026-10-20): loopback streaming and playback keep-alive
+
+External streaming was exercised through the tokenized loopback HLS proxy.
+Screenshots `11-stream-proxy-vlc.png` and `12-stream-proxy-vlc-progress.png`
+show VLC connected and playing, but playback stalled at 0:22.
+
+Root cause: after VLC moved to the foreground, Android froze the cached app
+process, so the hidden WebView transport stopped serving segments.
+
+```
+$ adb shell cat /proc/7350/cgroup
+5:freezer:/frozen
+$ adb shell dumpsys activity processes | grep -A2 10084
+State: D (disk sleep)
+curProcState=15
+```
+
+Fix: `StreamService.kt` runs a `mediaPlayback` foreground service for the life
+of the proxy, with an ongoing notification (`pahebatcher_stream`) and a partial
+wake lock. `HlsProxyServer.onStarted` starts it and `onStopped` stops it, so
+idle timeout and stream teardown also release it. Spec 8.4 records the
+amendment.
+
+Receipts after the fix (`14`, `16`):
+
+```
+$ adb shell dumpsys activity services com.pahebatcher.pahebatcher
+* ServiceRecord{... com.pahebatcher.pahebatcher/.StreamService}
+  isForeground=true foregroundId=7421 types=00000002
+  foregroundNoti=Notification(channel=pahebatcher_stream ... category=transport)
+
+$ adb shell cat /proc/10841/cgroup
+5:freezer:/
+3:cpuset:/foreground
+
+VLC controls: 1:36 in `14-stream-fgs-vlc-controls.png`
+VLC controls: 2:01 in `16-stream-fgs-progress.png`
+```
+
+The previous 0:22 stall did not recur; playback continued while VLC was the
+top activity and the app was backgrounded.
+
+Command receipts:
+
+```
+flutter analyze
+No issues found! (ran in 10.7s)
+
+flutter test --concurrency=1
++107: All tests passed!
+
+flutter build apk --release --target-platform android-arm64
+✓ Built build/app/outputs/flutter-apk/app-release.apk (23.6MB)
+```
+
+APK SHA-256:
+`a23e9a53f9a97dad561a68d219c26520de736f512ac7e5d59d3b6255e1080bb4`.
+
 ## Open loops
 
 - T-10 pending: run a 30-minute backgrounding soak with an active or paused
   task and record the service state and notification at the end.
-- The foreground service record was not observed in `dumpsys activity services`
-  during the short attempt; the notification channel exists, but service
-  survival remains unproven.
+- The foreground service record was observed during the short run
+  (`isForeground=true foregroundId=7421 types=00000002`); 30-minute survival
+  remains unproven (T-10).
 - Only “Saga of Tanya the Evil” was exercised end-to-end for dual-audio.
 - Downloads tiles can show the poster placeholder while the poster loads or
   when a persisted task predates `posterUrl`.
 - In-app playback (`media_kit`) and track switching remain Phase 4.
 - `docs/evidence/p3/checksums.txt` lists the APK and screenshots.
+
+## Addendum 2026-10-20: concurrent media fetches and mpv-only streaming
+
+Seeking stalled because `WebViewFetchTransport` serialized every HLS request
+behind one tail future and one shared completer, with a 60-second timeout and
+five retries. The CLI proxy uses a worker pool (`hls_workers=8`). The transport
+now allows up to eight concurrent media fetches with per-request completers,
+serializes navigation, and cancels in-flight proxy fetches when the proxy
+stops. The proxy keeps serving cached playlists.
+
+mpv is the only supported stream player (spec 8.4 amendment 2026-10-20).
+Streaming launches `is.xyz.mpv` directly; if mpv is missing the app reports
+“Install mpv to stream” and stops the proxy. Downloaded files still use the
+Android chooser. `17-stream-mpv.png` shows mpv at 12:42 with 1.00x speed.
+
+Command receipts:
+
+```
+flutter analyze
+No issues found! (ran in 13.5s)
+
+flutter test --concurrency=1
++109: All tests passed!
+
+flutter build apk --release --target-platform android-arm64
+✓ Built build/app/outputs/flutter-apk/app-release.apk (23.6MB)
+```
+
+APK SHA-256:
+`264b808cfb010110d17ae9ded0e64bbf5c9ddc20e729ea8a36ef1bbed27b916c`.
+
+Open loop: Android 14+ and OEM background limits can still kill the app
+activity. The proxy and its WebView fetches live in the app process, so the
+`mediaPlayback` service reduces but does not eliminate that risk. T-10 remains
+open.

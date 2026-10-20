@@ -9,12 +9,17 @@ class DownloadDestination {
 
   static const MethodChannel _channel = MethodChannel('pahebatcher/player');
 
-  Future<Uri?> publish(File source) async {
+  Future<Uri?> publish(
+    File source, {
+    required String folder,
+    String mimeType = 'video/mp4',
+  }) async {
     try {
-      final saved = await _channel.invokeMethod<String>(
-        'saveDownload',
-        {'path': source.path},
-      );
+      final saved = await _channel.invokeMethod<String>('saveDownload', {
+        'path': source.path,
+        'folder': folder,
+        'mimeType': mimeType,
+      });
       return saved == null ? null : Uri.parse(saved);
     } on PlatformException {
       return null;
@@ -25,10 +30,9 @@ class DownloadDestination {
 
   Future<bool> deletePublished(Uri uri) async {
     try {
-      final deleted = await _channel.invokeMethod<bool>(
-        'deleteDownload',
-        {'uri': uri.toString()},
-      );
+      final deleted = await _channel.invokeMethod<bool>('deleteDownload', {
+        'uri': uri.toString(),
+      });
       return deleted ?? false;
     } on PlatformException {
       return false;

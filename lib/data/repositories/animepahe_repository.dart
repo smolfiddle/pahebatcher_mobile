@@ -43,7 +43,8 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
        _searchCache = searchCache,
        _parser = parser ?? const AnimePaheParser(),
        _kwik = kwik ?? KwikExtractor(),
-       _hosts = hosts ?? const ['animepahe.pw', 'animepahe.com', 'animepahe.org'],
+       _hosts =
+           hosts ?? const ['animepahe.pw', 'animepahe.com', 'animepahe.org'],
        _clock = clock ?? DateTime.now;
 
   static final RegExp _kwikLinkPattern = RegExp(
@@ -59,6 +60,11 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
   final DateTime Function() _clock;
 
   String? _activeHost;
+
+  /// Alternate AnimePahe session IDs that list the same series, one per audio
+  /// language. The release feed only lists the session that was opened.
+  final Map<String, List<String>> _variantSessions = {};
+  final Map<String, Set<AudioVariant>> _audioAvailability = {};
 
   List<String> get _hostOrder {
     final active = _activeHost;
@@ -107,35 +113,28 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     Object? lastError;
     for (final host in _hostOrder) {
       final base = Uri.parse('https://$host');
-      final primary = base.replace(
-        path: '/api',
-        queryParameters: {
-          'm': 'release',
-          'id': sessionId,
-          'sort': 'episode_asc',
-          'page': '$page',
-        },
-      );
       try {
-        final json = await _http.getJson(primary, cancelToken: cancel);
-        final detail = _detailFrom(json, base, sessionId, page);
-        _activeHost = host;
-        return detail;
-      } on ChallengeRequiredException {
-        rethrow;
-      } on AppException catch (error) {
-        lastError = error;
-      }
+        final primary = await _fetchDetail(base, sessionId, page, cancel);
+        var sessions = _variantSessions[sessionId];
+        if (page == 1) {
+          sessions = await _discoverSessions(primary, cancel: cancel);
+          _variantSessions[sessionId] = sessions;
+        } else {
+          sessions ??= [sessionId];
+        }
 
-      final alternative = base.replace(
-        path: '/api/$sessionId/releases',
-        queryParameters: {'sort': 'episode_asc', 'page': '$page'},
-      );
-      try {
-        final json = await _http.getJson(alternative, cancelToken: cancel);
-        final detail = _detailFrom(json, base, sessionId, page);
+        var merged = primary;
+        for (final variant in sessions) {
+          if (variant == sessionId) continue;
+          try {
+            final extra = await _fetchDetail(base, variant, page, cancel);
+            merged = _merge(merged, extra);
+          } on AppException {
+            // A variant page is optional; keep the releases already loaded.
+          }
+        }
         _activeHost = host;
-        return detail;
+        return merged;
       } on ChallengeRequiredException {
         rethrow;
       } on AppException catch (error) {
@@ -145,6 +144,102 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     throw lastError is AppException
         ? lastError
         : const NetworkException('Episode list failed on all hosts');
+  }
+
+  Future<AnimeDetail> _fetchDetail(
+    Uri base,
+    String sessionId,
+    int page,
+    CancelToken? cancel,
+  ) async {
+    Object? lastError;
+    final primary = base.replace(
+      path: '/api',
+      queryParameters: {
+        'm': 'release',
+        'id': sessionId,
+        'sort': 'episode_asc',
+        'page': '$page',
+      },
+    );
+    try {
+      final json = await _http.getJson(primary, cancelToken: cancel);
+      return _detailFrom(json, base, sessionId, page);
+    } on ChallengeRequiredException {
+      rethrow;
+    } on AppException catch (error) {
+      lastError = error;
+    }
+
+    final alternative = base.replace(
+      path: '/api/$sessionId/releases',
+      queryParameters: {'sort': 'episode_asc', 'page': '$page'},
+    );
+    try {
+      final json = await _http.getJson(alternative, cancelToken: cancel);
+      return _detailFrom(json, base, sessionId, page);
+    } on ChallengeRequiredException {
+      rethrow;
+    } on AppException catch (error) {
+      lastError = error;
+    }
+    throw lastError is AppException
+        ? lastError
+        : const NetworkException('Episode list failed');
+  }
+
+  /// Finds the SUB and DUB sessions for the same series. AnimePahe search
+  /// returns one result per session, with an identical title.
+  Future<List<String>> _discoverSessions(
+    AnimeDetail primary, {
+    CancelToken? cancel,
+  }) async {
+    final ownId = primary.anime.sessionId;
+    final title = _normalizeTitle(primary.anime.title);
+    if (title.isEmpty || title == _normalizeTitle('Anime $ownId')) {
+      return [ownId];
+    }
+    try {
+      final results = await search(primary.anime.title, cancel: cancel);
+      final sessions = <String>{ownId};
+      for (final result in results) {
+        if (_normalizeTitle(result.title) == title) {
+          sessions.add(result.sessionId);
+        }
+      }
+      return sessions.toList(growable: false);
+    } on AppException {
+      return [ownId];
+    }
+  }
+
+  static String _normalizeTitle(String title) {
+    return title
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\w\s]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  AnimeDetail _merge(AnimeDetail base, AnimeDetail extra) {
+    final releases = [...base.releases];
+    final seen = {
+      for (final release in releases) '${release.number}:${release.audio.name}',
+    };
+    for (final release in extra.releases) {
+      if (seen.add('${release.number}:${release.audio.name}')) {
+        releases.add(release);
+      }
+    }
+    return AnimeDetail(
+      anime: base.anime,
+      releases: releases,
+      currentPage: base.currentPage,
+      lastPage: base.lastPage > extra.lastPage ? base.lastPage : extra.lastPage,
+      totalEpisodes: base.totalEpisodes > extra.totalEpisodes
+          ? base.totalEpisodes
+          : extra.totalEpisodes,
+    );
   }
 
   AnimeDetail _detailFrom(
@@ -178,15 +273,21 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     AnimeRelease release, {
     CancelToken? cancel,
   }) async {
+    final key = release.playUrl.toString();
+    final cached = _audioAvailability[key];
+    if (cached != null) return cached;
+
     final playResponse = await _http.getText(
       release.playUrl,
       cancelToken: cancel,
     );
     final entries = _parser.parseResolutionButtons(playResponse.data ?? '');
     if (entries.isEmpty) return {release.audio};
-    return entries
+    final available = entries
         .map((entry) => entry.isDub ? AudioVariant.dub : AudioVariant.sub)
         .toSet();
+    _audioAvailability[key] = available;
+    return available;
   }
 
   @override
@@ -214,11 +315,10 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
         candidates = entries;
       }
       candidates.sort((a, b) => b.height.compareTo(a.height));
-      final chosen =
-          candidates.firstWhere(
-            (entry) => entry.height <= quality,
-            orElse: () => candidates.last,
-          );
+      final chosen = candidates.firstWhere(
+        (entry) => entry.height <= quality,
+        orElse: () => candidates.last,
+      );
       kwikUrl = chosen.kwikUrl;
       isDub = chosen.isDub;
       fansub = chosen.fansub.isNotEmpty ? chosen.fansub : fansub;
@@ -247,10 +347,7 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     return StreamInfo(
       m3u8Url: Uri.parse(m3u8),
       audio: isDub ? AudioVariant.dub : AudioVariant.sub,
-      headers: {
-        'User-Agent': userAgent,
-        'Referer': kwikUri.toString(),
-      },
+      headers: {'User-Agent': userAgent, 'Referer': kwikUri.toString()},
       resolvedAt: _clock(),
       title: release.title,
       fansub: fansub,
