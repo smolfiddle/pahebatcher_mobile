@@ -11,6 +11,7 @@ import '../providers/config_providers.dart';
 import '../providers/download_providers.dart';
 import '../providers/network_providers.dart';
 import '../providers/stream_providers.dart';
+import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
 import '../widgets/error_view.dart';
 
@@ -77,12 +78,40 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     }
   }
 
+  Future<void> _toggleWatchlist() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final added = await ref
+          .read(watchlistControllerProvider.notifier)
+          .toggle(widget.anime);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              added ? 'Added to Watchlist' : 'Removed from Watchlist',
+            ),
+          ),
+        );
+    } on Object catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Watchlist failed: $error')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _state();
     final controller = ref.read(
       animeDetailControllerProvider(widget.anime.sessionId).notifier,
     );
+    final saved =
+        ref
+            .watch(watchlistControllerProvider)
+            .valueOrNull
+            ?.any((entry) => entry.matches(widget.anime)) ??
+        false;
 
     return Scaffold(
       appBar: AppBar(
@@ -103,8 +132,15 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
               icon: const Icon(Icons.download),
               onPressed: _selected.isEmpty ? null : _queueSelected,
             )
-          else
+          else ...[
+            IconButton(
+              key: const ValueKey('watchlist-toggle'),
+              tooltip: saved ? 'Remove from Watchlist' : 'Add to Watchlist',
+              icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
+              onPressed: _toggleWatchlist,
+            ),
             _BatchDownloadMenu(anime: widget.anime, detail: state.detail),
+          ],
         ],
       ),
       body: _body(state, controller, widget.anime),

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/models/anime.dart';
 import '../providers/search_providers.dart';
+import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/error_view.dart';
@@ -74,7 +75,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (state.isIdle) {
       return const EmptyState(
         title: 'Search AnimePahe',
-        message: 'Type a title to find a series, then open it to browse '
+        message:
+            'Type a title to find a series, then open it to browse '
             'episodes.',
       );
     }
@@ -122,14 +124,20 @@ class _ResultGrid extends StatelessWidget {
   }
 }
 
-class _AnimeCard extends StatelessWidget {
+class _AnimeCard extends ConsumerWidget {
   const _AnimeCard({required this.anime});
 
   final Anime anime;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final saved =
+        ref
+            .watch(watchlistControllerProvider)
+            .valueOrNull
+            ?.any((entry) => entry.matches(anime)) ??
+        false;
     final meta = [
       if (anime.year != null) '${anime.year}',
       if (anime.type != null) anime.type!,
@@ -144,13 +152,38 @@ class _AnimeCard extends StatelessWidget {
           builder: (context) => AnimeDetailScreen(anime: anime),
         ),
       ),
+      onLongPress: () => _toggleWatchlist(context, ref),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: AnimePoster(url: anime.posterUrl, title: anime.title),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: AnimePoster(url: anime.posterUrl, title: anime.title),
+                ),
+                if (saved)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.surface.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          Icons.bookmark,
+                          size: 18,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 8),
@@ -172,5 +205,27 @@ class _AnimeCard extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _toggleWatchlist(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final added = await ref
+          .read(watchlistControllerProvider.notifier)
+          .toggle(anime);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              added ? 'Added to Watchlist' : 'Removed from Watchlist',
+            ),
+          ),
+        );
+    } on Object catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Watchlist failed: $error')),
+      );
+    }
   }
 }

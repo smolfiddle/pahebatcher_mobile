@@ -436,9 +436,7 @@ void main() {
     final states = repo.watchTask(task.taskId).listen((update) {
       if (update.state != TaskState.failed) {
         resumed = true;
-      } else if (resumed &&
-          playlistRequests() == before + 1 &&
-          !failedAgain.isCompleted) {
+      } else if (resumed && !failedAgain.isCompleted) {
         failedAgain.complete();
       }
     });

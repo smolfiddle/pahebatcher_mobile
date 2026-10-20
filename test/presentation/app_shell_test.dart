@@ -5,10 +5,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/app.dart';
 import 'package:pahebatcher/data/repositories/config_repository.dart';
+import 'package:pahebatcher/data/repositories/watchlist_repository.dart';
 import 'package:pahebatcher/domain/models/app_config.dart';
 import 'package:pahebatcher/domain/models/download_task.dart';
+import 'package:pahebatcher/domain/models/watchlist_entry.dart';
 import 'package:pahebatcher/presentation/providers/config_providers.dart';
 import 'package:pahebatcher/presentation/providers/download_providers.dart';
+import 'package:pahebatcher/presentation/providers/watchlist_providers.dart';
+
+class _MemoryWatchlistRepository extends WatchlistRepository {
+  _MemoryWatchlistRepository()
+    : super(directoryProvider: () async => Directory.systemTemp);
+
+  @override
+  Future<List<WatchlistEntry>> load() async => const [];
+
+  @override
+  Future<void> save(List<WatchlistEntry> entries) async {}
+}
 
 class _MemoryConfigRepository extends ConfigRepository {
   _MemoryConfigRepository({super.directoryProvider});
@@ -39,6 +53,9 @@ void main() {
         ProviderScope(
           overrides: [
             configRepositoryProvider.overrideWithValue(repository),
+            watchlistRepositoryProvider.overrideWithValue(
+              _MemoryWatchlistRepository(),
+            ),
             downloadsProvider.overrideWith(
               (ref) => Stream.value(const <DownloadTask>[]),
             ),

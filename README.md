@@ -64,7 +64,11 @@ flutter run -d <device-id>
   dual-audio pages are unverified on device.
 - Downloads tiles can briefly show the poster placeholder while the poster
   loads, or keep it for tasks persisted before `posterUrl` existed.
-- In-app playback (`media_kit`), track switching, watchlist and export remain
+- Watchlist is manual only: long-press a search result or use the bookmark
+  button on the detail screen to add or remove a series. It persists in
+  `documents/watchlist.json`. New-episode checks, auto-download, deleted-episode
+  memory, and session-ID relinking are not implemented.
+- In-app playback (`media_kit`), track switching and export remain
   future/Phase 4 work. External streaming keeps the proxy alive with a
   `mediaPlayback` foreground service and launches mpv directly; VLC and
   NextPlayer stall or crash on the proxy stream, so mpv is the only supported

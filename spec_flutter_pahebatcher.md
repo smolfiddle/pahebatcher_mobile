@@ -877,6 +877,15 @@ class WatchlistEntry {
 
 **Reconciliation:** on app launch and on user pull-to-refresh, fetch episode list, diff against `knownEpisodes`, add new, queue downloads if `autoDownload`. Deleted episodes are tracked separately to prevent re-download loops.
 
+**Implementation note (2026-10-21, approved manual slice):** the current
+build implements manual watchlist only. A saved entry stores the anime
+snapshot (session id, title, page URL, poster, year, type, episode count)
+and an `addedAt` timestamp in `documents/watchlist.json`. Entries are
+deduplicated by normalized title. Users add or remove a series by long-pressing
+a search result or tapping the bookmark button on the anime detail screen.
+New-episode reconciliation, the known/downloaded/deleted episode sets,
+auto-download, and session-ID relinking remain Phase 5 work.
+
 ---
 
 ### PART 9 — PRESENTATION LAYER

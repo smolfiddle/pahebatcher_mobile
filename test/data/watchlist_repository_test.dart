@@ -1,0 +1,86 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pahebatcher/data/repositories/watchlist_repository.dart';
+import 'package:pahebatcher/domain/models/anime.dart';
+import 'package:pahebatcher/domain/models/watchlist_entry.dart';
+
+final Anime _anime = Anime(
+  sessionId: 'anime-1',
+  title: 'Naruto',
+  pageUrl: Uri.parse('https://animepahe.pw/anime/anime-1'),
+  posterUrl: 'https://animepahe.pw/poster.jpg',
+  year: 2002,
+  type: 'TV',
+  episodeCount: 220,
+);
+
+void main() {
+  late Directory root;
+  late WatchlistRepository repository;
+  late List<String> logs;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('watchlist_repository');
+    logs = [];
+    repository = WatchlistRepository(
+      directoryProvider: () async => root,
+      log: logs.add,
+    );
+  });
+
+  tearDown(() async {
+    if (await root.exists()) {
+      await root.delete(recursive: true);
+    }
+  });
+
+  test('missing file yields an empty watchlist', () async {
+    expect(await repository.load(), isEmpty);
+  });
+
+  test('save then load roundtrips entries', () async {
+    final addedAt = DateTime.parse('2026-10-20T12:34:56Z');
+    await repository.save([WatchlistEntry(anime: _anime, addedAt: addedAt)]);
+
+    final loaded = await repository.load();
+    expect(loaded, hasLength(1));
+    expect(loaded.single.anime.sessionId, 'anime-1');
+    expect(loaded.single.anime.title, 'Naruto');
+    expect(loaded.single.anime.pageUrl.toString(), _anime.pageUrl.toString());
+    expect(loaded.single.anime.posterUrl, _anime.posterUrl);
+    expect(loaded.single.anime.year, 2002);
+    expect(loaded.single.anime.type, 'TV');
+    expect(loaded.single.anime.episodeCount, 220);
+    expect(loaded.single.addedAt, addedAt);
+  });
+
+  test('save leaves no temporary file behind', () async {
+    await repository.save([
+      WatchlistEntry(anime: _anime, addedAt: DateTime.now()),
+    ]);
+    final entries = root.listSync().map((entity) => entity.path).toList();
+    expect(entries.where((path) => path.endsWith('.tmp')), isEmpty);
+  });
+
+  test('corrupt file yields an empty list and logs', () async {
+    final file = await repository.watchlistFile();
+    await file.writeAsString('{not json');
+    expect(await repository.load(), isEmpty);
+    expect(logs, isNotEmpty);
+  });
+
+  test('invalid entries are skipped', () async {
+    final file = await repository.watchlistFile();
+    await file.writeAsString(
+      '[{"sessionId":"anime-1"},'
+      '{"sessionId":"anime-2","title":"Bleach",'
+      '"pageUrl":"https://animepahe.pw/anime/anime-2",'
+      '"addedAt":"2026-10-20T12:34:56Z"}]',
+    );
+
+    final loaded = await repository.load();
+    expect(loaded, hasLength(1));
+    expect(loaded.single.anime.title, 'Bleach');
+  });
+}
