@@ -1,0 +1,110 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../../data/download/hls_engine.dart';
+import '../../data/repositories/download_repository.dart';
+import '../../data/storage/task_registry.dart';
+import '../../domain/models/app_config.dart';
+import '../../domain/models/download_task.dart';
+import '../../services/download_notification_service.dart';
+import '../../services/external_player.dart';
+import 'config_providers.dart';
+import 'network_providers.dart';
+
+DownloadSettings settingsFromConfig(AppConfig config) => DownloadSettings(
+  qualityLabel: config.quality.label,
+  maxParallel: config.maxParallel,
+  hlsWorkers: config.hlsWorkers,
+  resolveAhead: config.resolveAhead,
+  autoRetry: config.autoRetry,
+  keepTemp: config.keepTemp,
+);
+
+/// Badge/lookup key for one episode rendition (FR-4.4).
+String episodeDownloadKey(
+  String animeSessionId,
+  int episodeNumber,
+  AudioVariant audio,
+) => '$animeSessionId:$episodeNumber:${audio.name}';
+
+final downloadNotificationServiceProvider =
+    Provider<DownloadNotificationService>((ref) {
+      return DownloadNotificationService();
+    });
+
+final externalPlayerProvider = Provider<ExternalPlayer>((ref) {
+  return const ExternalPlayer();
+});
+
+/// Builds the download engine, restores persisted tasks and keeps the
+/// foreground service in sync with the queue (spec 8.3 amendment).
+final downloadRepositoryProvider = FutureProvider<DownloadRepository>((ref) async {
+  final config =
+      ref.read(configControllerProvider).valueOrNull ?? const AppConfig();
+  final support = await getApplicationSupportDirectory();
+  final tasksRoot = Directory(p.join(support.path, 'download_tasks'));
+  await tasksRoot.create(recursive: true);
+
+  Directory libraryRoot;
+  final configured = config.outputDir.trim();
+  if (configured.isNotEmpty) {
+    libraryRoot = Directory(configured);
+  } else {
+    final external = await getExternalStorageDirectory();
+    libraryRoot = Directory(
+      p.join(external?.path ?? support.path, 'pahebatcher'),
+    );
+  }
+  await libraryRoot.create(recursive: true);
+
+  final repository = DefaultDownloadRepository(
+    animePahe: ref.watch(animePaheRepositoryProvider),
+    engine: HlsEngine(http: ref.watch(httpClientProvider)),
+    registry: TaskRegistry(root: tasksRoot),
+    tasksRoot: tasksRoot,
+    libraryRoot: libraryRoot,
+    settings: () => settingsFromConfig(
+      ref.read(configControllerProvider).valueOrNull ?? const AppConfig(),
+    ),
+  );
+
+  final service = ref.watch(downloadNotificationServiceProvider);
+  repository.onAllTasksFinished = () => unawaited(service.stop());
+
+  final subscription = repository.watchTasks().listen((tasks) {
+    if (tasks.any((task) => !task.isTerminal)) {
+      unawaited(
+        service.ensureRunning(DownloadNotificationService.describe(tasks)),
+      );
+    } else {
+      unawaited(service.stop());
+    }
+  });
+  ref.onDispose(() {
+    unawaited(subscription.cancel());
+    unawaited(repository.dispose());
+  });
+
+  await repository.restore();
+  return repository;
+});
+
+final downloadsProvider = StreamProvider<List<DownloadTask>>((ref) async* {
+  final repository = await ref.watch(downloadRepositoryProvider.future);
+  yield* repository.watchTasks();
+});
+
+/// Task lookup for completed badges and per-episode actions (FR-4.4).
+final downloadTaskIndexProvider = Provider<Map<String, DownloadTask>>((ref) {
+  final tasks =
+      ref.watch(downloadsProvider).valueOrNull ?? const <DownloadTask>[];
+  return {
+    for (final task in tasks)
+      episodeDownloadKey(task.animeSessionId, task.episodeNumber, task.audio):
+          task,
+  };
+});

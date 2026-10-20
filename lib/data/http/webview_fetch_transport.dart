@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../repositories/cloudflare_repository.dart';
+import '../../domain/errors.dart';
 import 'challenge_detection.dart';
 import 'pahe_transport.dart';
 
@@ -24,6 +25,7 @@ class WebViewFetchTransport implements PaheTransport {
   }) : _clearance = clearance;
 
   static const _handlerName = 'PaheFetch';
+  static const _imageHandlerName = 'PaheImage';
   static const _forbiddenHeaders = {
     'cookie',
     'user-agent',
@@ -45,6 +47,10 @@ class WebViewFetchTransport implements PaheTransport {
       {};
   int _nextId = 0;
   Future<void> _tail = Future<void>.value();
+  Completer<void>? _pageLoad;
+  Completer<String>? _imageCompleter;
+  String? _currentPageUrl;
+  String? _pageUserAgent;
 
   @override
   Future<Response<String>> getText(
@@ -59,6 +65,366 @@ class WebViewFetchTransport implements PaheTransport {
     return task;
   }
 
+  /// Navigates the hidden WebView to [uri] and reads the rendered page HTML.
+  /// Cross-origin `fetch()` would be CORS-blocked for hosts like Kwik, so the
+  /// page is loaded under its own origin instead. The WebView returns to the
+  /// site origin afterwards so later `fetch()` calls stay same-origin.
+  @override
+  Future<Response<String>> getPageHtml(
+    Uri uri, {
+    CancelToken? cancelToken,
+  }) {
+    final task = _tail.then((_) => _loadPage(uri, cancelToken: cancelToken));
+    _tail = task.then((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<Response<String>> _loadPage(
+    Uri uri, {
+    CancelToken? cancelToken,
+  }) async {
+    final controller = await _ensureWebView();
+    if (cancelToken?.isCancelled ?? false) {
+      throw _cancelled(uri);
+    }
+    try {
+      await _navigate(
+        controller,
+        uri,
+        userAgent: await _browserUserAgent(controller),
+        referer: kTargetUrl,
+      );
+      if (cancelToken?.isCancelled ?? false) {
+        throw _cancelled(uri);
+      }
+      final result = await controller.evaluateJavascript(
+        source: 'document.documentElement.outerHTML;',
+      );
+      final html = result?.toString() ?? '';
+      if (kDebugMode) {
+        debugPrint(
+          'WebViewFetch ${uri.host}${uri.path} page chars=${html.length}',
+        );
+      }
+      if (looksLikeChallengeBody(html)) {
+        try {
+          await InAppWebViewController.clearAllCache(includeDiskFiles: true);
+        } catch (_) {
+          // Best effort: a cached block page must not survive a retry.
+        }
+        throw const ChallengeRequiredException('Challenge page on Kwik');
+      }
+      return Response<String>(
+        requestOptions: RequestOptions(path: uri.toString()),
+        statusCode: 200,
+        data: html,
+      );
+    } finally {
+      await _returnToSite(controller);
+    }
+  }
+
+  /// Loads a binary resource (e.g. a poster image) under its own origin and
+  /// returns the bytes. Cloudflare challenges image hosts such as
+  /// `i.animepahe.pw` for plain HTTP clients, so the WebView engine fetches
+  /// the resource and base64-encodes it back over the JS bridge.
+  Future<Uint8List> getImageBytes(Uri uri, {CancelToken? cancelToken}) {
+    final task = _tail.then((_) => _loadImage(uri, cancelToken: cancelToken));
+    _tail = task.then((_) {}, onError: (_) {});
+    return task;
+  }
+
+  /// Fetches HLS playlists, keys and segments inside the browser engine.
+  /// Media CDNs reject Dart's TLS fingerprint even with correct headers, so
+  /// the hidden WebView performs a cross-origin `fetch()` from the Kwik page
+  /// (the CDN allows any origin) and returns base64 bytes.
+  @override
+  Future<Response<List<int>>> getBytes(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    CancelToken? cancelToken,
+  }) {
+    final task = _tail.then(
+      (_) => _loadBytes(uri, headers: headers, cancelToken: cancelToken),
+    );
+    _tail = task.then((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<Response<List<int>>> _loadBytes(
+    Uri uri, {
+    required Map<String, String> headers,
+    CancelToken? cancelToken,
+  }) async {
+    final controller = await _ensureWebView();
+    if (cancelToken?.isCancelled ?? false) {
+      throw _cancelled(uri);
+    }
+    final refererValue =
+        headers['Referer'] ??
+        headers['referer'] ??
+        kTargetUrl;
+    final referer = Uri.tryParse(refererValue) ?? Uri.parse(kTargetUrl);
+    final current = _currentPageUrl == null
+        ? null
+        : Uri.tryParse(_currentPageUrl!);
+    if (current == null ||
+        current.scheme != referer.scheme ||
+        current.host != referer.host) {
+      await _navigate(
+        controller,
+        referer,
+        userAgent: await _browserUserAgent(controller),
+        referer: kTargetUrl,
+      );
+    }
+    final completer = Completer<String>();
+    _imageCompleter = completer;
+    try {
+      if (cancelToken?.isCancelled ?? false) {
+        throw _cancelled(uri);
+      }
+      await controller.evaluateJavascript(source: _bytesScript(uri));
+      final encoded = await completer.future.timeout(requestTimeout);
+      if (encoded.startsWith('ERROR: HTTP ')) {
+        final status = int.tryParse(encoded.substring('ERROR: HTTP '.length));
+        throw DioException(
+          requestOptions: RequestOptions(path: uri.toString()),
+          response: Response<List<int>>(
+            requestOptions: RequestOptions(path: uri.toString()),
+            statusCode: status,
+          ),
+          type: DioExceptionType.badResponse,
+        );
+      }
+      if (encoded.startsWith('ERROR:')) {
+        throw DioException(
+          requestOptions: RequestOptions(path: uri.toString()),
+          error: encoded,
+          type: DioExceptionType.connectionError,
+        );
+      }
+      final bytes = base64Decode(encoded);
+      final text = _htmlText(bytes);
+      if (text != null && looksLikeChallengeBody(text)) {
+        try {
+          await InAppWebViewController.clearAllCache(includeDiskFiles: true);
+        } catch (_) {
+          // Best effort: a cached block page must not survive a retry.
+        }
+        throw const ChallengeRequiredException('Challenge page for media');
+      }
+      return Response<List<int>>(
+        requestOptions: RequestOptions(path: uri.toString()),
+        statusCode: 200,
+        data: bytes,
+      );
+    } on TimeoutException catch (error) {
+      throw DioException(
+        requestOptions: RequestOptions(path: uri.toString()),
+        error: error,
+        type: DioExceptionType.connectionTimeout,
+        message: 'WebView media fetch timed out',
+      );
+    } finally {
+      _imageCompleter = null;
+    }
+  }
+
+  static String? _htmlText(Uint8List bytes) {
+    for (var index = 0; index < bytes.length && index < 16; index++) {
+      final byte = bytes[index];
+      if (byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09) {
+        continue;
+      }
+      if (byte == 0x3C) {
+        return utf8.decode(bytes, allowMalformed: true);
+      }
+      return null;
+    }
+    return null;
+  }
+
+  Future<Uint8List> _loadImage(Uri uri, {CancelToken? cancelToken}) async {
+    final controller = await _ensureWebView();
+    if (cancelToken?.isCancelled ?? false) {
+      throw _cancelled(uri);
+    }
+    final completer = Completer<String>();
+    _imageCompleter = completer;
+    try {
+      await _navigate(
+        controller,
+        uri,
+        userAgent: await _browserUserAgent(controller),
+        referer: kTargetUrl,
+      );
+      if (cancelToken?.isCancelled ?? false) {
+        throw _cancelled(uri);
+      }
+      await controller.evaluateJavascript(source: _imageScript());
+      final encoded = await completer.future.timeout(requestTimeout);
+      if (encoded.startsWith('ERROR:')) {
+        throw DioException(
+          requestOptions: RequestOptions(path: uri.toString()),
+          error: encoded,
+          type: DioExceptionType.connectionError,
+        );
+      }
+      final bytes = base64Decode(encoded);
+      if (!_looksLikeImage(bytes)) {
+        final text = utf8.decode(bytes, allowMalformed: true);
+        if (looksLikeChallengeBody(text)) {
+          throw const ChallengeRequiredException('Challenge page for image');
+        }
+        throw DioException(
+          requestOptions: RequestOptions(path: uri.toString()),
+          message: 'Response from $uri is not an image',
+          type: DioExceptionType.badResponse,
+        );
+      }
+      return bytes;
+    } on TimeoutException catch (error) {
+      throw DioException(
+        requestOptions: RequestOptions(path: uri.toString()),
+        error: error,
+        type: DioExceptionType.connectionTimeout,
+        message: 'WebView image load timed out',
+      );
+    } finally {
+      _imageCompleter = null;
+      await _returnToSite(controller);
+    }
+  }
+
+  static bool _looksLikeImage(Uint8List bytes) {
+    if (bytes.length < 12) return false;
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
+    if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E) return true;
+    if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46) return true;
+    if (bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    return false;
+  }
+
+  String _bytesScript(Uri uri) {
+    return '''
+(function() {
+  fetch(${jsonEncode(uri.toString())}, {method: 'GET', credentials: 'omit'})
+    .then(function(response) {
+      return response.arrayBuffer().then(function(buffer) {
+        var bytes = new Uint8Array(buffer);
+        var binary = '';
+        for (var i = 0; i < bytes.length; i += 8192) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+        }
+        window.flutter_inappwebview.callHandler(
+          '$_imageHandlerName', response.status, bytes.length ? btoa(binary) : '');
+      });
+    })
+    .catch(function(error) {
+      window.flutter_inappwebview.callHandler(
+        '$_imageHandlerName', 0, 'ERROR:' + String(error));
+    });
+})();
+''';
+  }
+
+  String _imageScript() {
+    return '''
+(function() {
+  fetch(window.location.href, {credentials: 'include'})
+    .then(function(response) { return response.arrayBuffer(); })
+    .then(function(buffer) {
+      var bytes = new Uint8Array(buffer);
+      var binary = '';
+      for (var i = 0; i < bytes.length; i += 8192) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+      }
+      window.flutter_inappwebview.callHandler(
+        '$_imageHandlerName', bytes.length ? btoa(binary) : '');
+    })
+    .catch(function(error) {
+      window.flutter_inappwebview.callHandler(
+        '$_imageHandlerName', 'ERROR:' + String(error));
+    });
+})();
+''';
+  }
+
+  Future<void> _navigate(
+    InAppWebViewController controller,
+    Uri uri, {
+    String? userAgent,
+    String? referer,
+  }) async {
+    final load = Completer<void>();
+    _pageLoad = load;
+    final headers = <String, String>{
+      'User-Agent': ?userAgent,
+      'Referer': ?referer,
+    };
+    try {
+      await controller.loadUrl(
+        urlRequest: URLRequest(
+          url: WebUri(uri.toString()),
+          headers: headers.isEmpty ? null : headers,
+        ),
+      );
+      await load.future.timeout(requestTimeout);
+    } on TimeoutException catch (error) {
+      throw DioException(
+        requestOptions: RequestOptions(path: uri.toString()),
+        error: error,
+        type: DioExceptionType.connectionTimeout,
+        message: 'WebView page load timed out',
+      );
+    } finally {
+      _pageLoad = null;
+    }
+  }
+
+  /// Kwik's WAF blocks the stock Android WebView UA (`; wv`, `Version/4.0`)
+  /// while a plain Chrome UA on the same engine passes. The site keeps its
+  /// default UA: `cf_clearance` is bound to the UA that solved its challenge.
+  Future<String?> _browserUserAgent(InAppWebViewController controller) async {
+    final cached = _pageUserAgent;
+    if (cached != null) return cached;
+    try {
+      final raw = await controller.evaluateJavascript(
+        source: 'navigator.userAgent;',
+      );
+      final ua = raw
+          ?.toString()
+          .replaceAll('; wv', '')
+          .replaceAll(RegExp(r'Version/[\d.]+ '), '');
+      if (ua != null && ua.isNotEmpty && ua != 'null') {
+        _pageUserAgent = ua;
+        return ua;
+      }
+    } catch (_) {
+      // Fall through: a null UA keeps the WebView default.
+    }
+    return null;
+  }
+
+  Future<void> _returnToSite(InAppWebViewController controller) async {
+    final current = _currentPageUrl;
+    if (current != null && !current.startsWith(kTargetUrl)) {
+      try {
+        await _navigate(controller, Uri.parse(kTargetUrl));
+      } catch (_) {
+        // Best effort; a later site fetch retries the return.
+      }
+    }
+  }
+
   Future<Response<String>> _fetch(
     Uri uri, {
     required Map<String, String> headers,
@@ -68,6 +434,7 @@ class WebViewFetchTransport implements PaheTransport {
     if (cancelToken?.isCancelled ?? false) {
       throw _cancelled(uri);
     }
+    await _returnToSite(controller);
     final id = (++_nextId).toString();
     final completer = Completer<Response<String>>();
     _pending[id] = (completer: completer, uri: uri);
@@ -152,6 +519,7 @@ class WebViewFetchTransport implements PaheTransport {
         useHybridComposition: true,
         allowFileAccess: false,
         allowContentAccess: false,
+        cacheMode: CacheMode.LOAD_NO_CACHE,
         userAgent: userAgent,
       ),
       onWebViewCreated: (controller) {
@@ -160,15 +528,32 @@ class WebViewFetchTransport implements PaheTransport {
           handlerName: _handlerName,
           callback: _handleResult,
         );
+        controller.addJavaScriptHandler(
+          handlerName: _imageHandlerName,
+          callback: _handleImageResult,
+        );
       },
       onLoadStop: (controller, url) {
+        _currentPageUrl = url?.toString() ?? _currentPageUrl;
+        final load = _pageLoad;
+        if (load != null && !load.isCompleted) {
+          load.complete();
+        }
         if (!ready.isCompleted) ready.complete();
       },
       onReceivedError: (controller, request, error) {
-        if ((request.isForMainFrame ?? false) && !ready.isCompleted) {
-          ready.completeError(
-            StateError('WebView load failed: ${error.description}'),
-          );
+        if (request.isForMainFrame ?? false) {
+          final load = _pageLoad;
+          if (load != null && !load.isCompleted) {
+            load.completeError(
+              StateError('WebView load failed: ${error.description}'),
+            );
+          }
+          if (!ready.isCompleted) {
+            ready.completeError(
+              StateError('WebView load failed: ${error.description}'),
+            );
+          }
         }
       },
     );
@@ -190,6 +575,20 @@ class WebViewFetchTransport implements PaheTransport {
         message: 'WebView transport failed to start',
       );
     }
+  }
+
+  void _handleImageResult(List<dynamic> args) {
+    final completer = _imageCompleter;
+    if (completer == null || completer.isCompleted) return;
+    final payload = args.length >= 2 ? args[1] : (args.isEmpty ? null : args[0]);
+    final status = args.length >= 2
+        ? (args[0] is int ? args[0] as int : int.tryParse('${args[0]}') ?? 0)
+        : 200;
+    if (status != 0 && status != 200) {
+      completer.complete('ERROR: HTTP $status');
+      return;
+    }
+    completer.complete(payload?.toString() ?? '');
   }
 
   void _handleResult(List<dynamic> args) {
@@ -245,12 +644,17 @@ class WebViewFetchTransport implements PaheTransport {
     _controller = null;
     _initFuture = null;
     _activeUserAgent = null;
+    _pageUserAgent = null;
     for (final pending in _pending.values) {
       if (!pending.completer.isCompleted) {
         pending.completer.completeError(_cancelled(pending.uri));
       }
     }
     _pending.clear();
+    final image = _imageCompleter;
+    if (image != null && !image.isCompleted) {
+      image.completeError(_cancelled(Uri.parse(kTargetUrl)));
+    }
     if (webView != null) {
       await webView.dispose();
     }

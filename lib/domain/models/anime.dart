@@ -40,6 +40,19 @@ class AnimeRelease {
   final String? title;
   final String? fansub;
   final String? snapshotUrl;
+
+  AnimeRelease copyWith({AudioVariant? audio}) {
+    return AnimeRelease(
+      number: number,
+      sessionId: sessionId,
+      animeSessionId: animeSessionId,
+      audio: audio ?? this.audio,
+      playUrl: playUrl,
+      title: title,
+      fansub: fansub,
+      snapshotUrl: snapshotUrl,
+    );
+  }
 }
 
 class AnimeDetail {

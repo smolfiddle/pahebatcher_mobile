@@ -76,6 +76,14 @@ class FakeAnimePaheRepository implements AnimePaheRepository {
   }) {
     throw UnimplementedError();
   }
+
+  @override
+  Future<Set<AudioVariant>> availableAudio(
+    AnimeRelease release, {
+    CancelToken? cancel,
+  }) async {
+    return {release.audio};
+  }
 }
 
 void main() {

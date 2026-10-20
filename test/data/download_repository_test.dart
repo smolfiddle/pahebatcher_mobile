@@ -1,0 +1,499 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:encrypt/encrypt.dart' as enc;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:pahebatcher/data/download/hls_engine.dart';
+import 'package:pahebatcher/data/http/pahe_http_client.dart';
+import 'package:pahebatcher/data/repositories/animepahe_repository.dart';
+import 'package:pahebatcher/data/repositories/clearance_store.dart';
+import 'package:pahebatcher/data/repositories/cloudflare_repository.dart';
+import 'package:pahebatcher/data/repositories/download_repository.dart';
+import 'package:pahebatcher/data/storage/segment_store.dart';
+import 'package:pahebatcher/data/storage/task_registry.dart';
+import 'package:pahebatcher/domain/models/anime.dart';
+import 'package:pahebatcher/domain/models/audio_variant.dart';
+import 'package:pahebatcher/domain/models/download_task.dart';
+import 'package:pahebatcher/domain/models/stream_info.dart';
+
+class FakeClearanceStore implements ClearanceStore {
+  Clearance? stored;
+
+  @override
+  Future<Clearance?> read() async => stored;
+
+  @override
+  Future<void> write(Clearance clearance) async => stored = clearance;
+
+  @override
+  Future<void> clear() async => stored = null;
+}
+
+class FakeAdapter implements HttpClientAdapter {
+  FakeAdapter(this.handler);
+
+  final Future<ResponseBody> Function(RequestOptions options) handler;
+  final List<Uri> requested = [];
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    requested.add(options.uri);
+    final bodyFuture = handler(options);
+    if (cancelFuture == null) return bodyFuture;
+    final bridge = Completer<void>();
+    cancelFuture.then((_) {
+      if (!bridge.isCompleted) bridge.complete();
+    });
+    return Future.any<ResponseBody>([
+      bodyFuture,
+      bridge.future.then(
+        (_) => throw DioException(
+          requestOptions: options,
+          type: DioExceptionType.cancel,
+        ),
+      ),
+    ]);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class FakeAnimePahe implements AnimePaheRepository {
+  FakeAnimePahe(this.m3u8Url);
+
+  final Uri m3u8Url;
+  int resolves = 0;
+
+  @override
+  Future<StreamInfo> resolveStream(
+    AnimeRelease release, {
+    int quality = 1080,
+    CancelToken? cancel,
+  }) async {
+    resolves++;
+    return StreamInfo(
+      m3u8Url: m3u8Url,
+      audio: release.audio,
+      headers: const {'User-Agent': 'test-ua', 'Referer': 'https://kwik.si/e/x'},
+      resolvedAt: DateTime.utc(2026, 10, 19),
+    );
+  }
+
+  @override
+  Future<Set<AudioVariant>> availableAudio(
+    AnimeRelease release, {
+    CancelToken? cancel,
+  }) async {
+    return {release.audio};
+  }
+
+  @override
+  Future<AnimeDetail> fetchAnime(
+    String sessionId, {
+    int page = 1,
+    CancelToken? cancel,
+  }) {
+    throw UnimplementedError();
+  }
+
+  @override
+  Future<List<Anime>> search(String query, {CancelToken? cancel}) {
+    throw UnimplementedError();
+  }
+}
+
+void main() {
+  late Directory root;
+  late Directory tasksRoot;
+  late Directory libraryRoot;
+  late FakeAdapter lastAdapter;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('download_repo');
+    tasksRoot = Directory('${root.path}/tasks')..createSync(recursive: true);
+    libraryRoot = Directory('${root.path}/library')..createSync(recursive: true);
+  });
+
+  tearDown(() async {
+    if (await root.exists()) await root.delete(recursive: true);
+  });
+
+  ResponseBody text(String body, [int status = 200]) =>
+      ResponseBody.fromString(body, status);
+
+  ResponseBody bytes(List<int> data, [int status = 200]) =>
+      ResponseBody.fromBytes(data, status);
+
+  String mediaPlaylist(int segments, {bool encrypted = false}) {
+    final lines = <String>['#EXTM3U', '#EXT-X-MEDIA-SEQUENCE:0'];
+    if (encrypted) {
+      lines.add('#EXT-X-KEY:METHOD=AES-128,URI="key.bin"');
+    }
+    for (var i = 0; i < segments; i++) {
+      lines
+        ..add('#EXTINF:4.0,')
+        ..add('seg$i.ts');
+    }
+    return lines.join('\n');
+  }
+
+  Future<PaheHttpClient> clientFor(
+    int segments, {
+    bool encrypted = false,
+    Uint8List? key,
+    Uint8List Function(int index)? encryptSegment,
+    int? failSegment,
+    Completer<void>? holdSegments,
+    List<Completer<void>>? gates,
+  }) async {
+    final store = FakeClearanceStore();
+    final clearance = KeystoreCloudflareRepository(
+      store: store,
+      clearanceTtl: () => const Duration(hours: 24),
+    );
+    final adapter = FakeAdapter((options) async {
+      final path = options.uri.path;
+      if (path.endsWith('playlist.m3u8')) {
+        return text(mediaPlaylist(segments, encrypted: encrypted));
+      }
+      if (path.endsWith('key.bin')) {
+        return bytes(key ?? Uint8List(16));
+      }
+      final match = RegExp(r'seg(\d+)\.ts').firstMatch(path);
+      if (match != null) {
+        final index = int.parse(match.group(1)!);
+        if (gates != null && index < gates.length) {
+          await gates[index].future;
+        } else if (holdSegments != null) {
+          await holdSegments.future;
+        }
+        if (failSegment == index) {
+          return text('boom', 500);
+        }
+        final plain = List<int>.generate(64, (i) => (i + index) % 251);
+        if (encryptSegment != null) {
+          return bytes(encryptSegment(index));
+        }
+        return bytes(plain);
+      }
+      return text('not found', 404);
+    });
+    final dio = Dio()..httpClientAdapter = adapter;
+    lastAdapter = adapter;
+    return PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      retry: const RetryPolicy(attempts: 2, baseDelay: Duration.zero),
+      sleep: (_) async {},
+    );
+  }
+
+  DefaultDownloadRepository buildRepo(
+    PaheHttpClient client, {
+    required Uri m3u8Url,
+    bool autoRetry = true,
+    int hlsWorkers = 2,
+    bool keepTemp = false,
+  }) {
+    return DefaultDownloadRepository(
+      animePahe: FakeAnimePahe(m3u8Url),
+      engine: HlsEngine(http: client),
+      registry: TaskRegistry(root: tasksRoot),
+      tasksRoot: tasksRoot,
+      libraryRoot: libraryRoot,
+      settings: () => DownloadSettings(
+        qualityLabel: '1080p',
+        maxParallel: 1,
+        hlsWorkers: hlsWorkers,
+        resolveAhead: 1,
+        autoRetry: autoRetry,
+        keepTemp: keepTemp,
+      ),
+      remux: (ts) async => ts,
+      sleep: (_) async {},
+    );
+  }
+
+  Anime anime() => Anime(
+    sessionId: 'anime-1',
+    title: 'Naruto',
+    pageUrl: Uri.parse('https://animepahe.pw/anime/anime-1'),
+    posterUrl: 'https://i.animepahe.pw/posters/naruto.jpg',
+  );
+
+  AnimeRelease release() => AnimeRelease(
+    number: 1,
+    sessionId: 'ep-1',
+    animeSessionId: 'anime-1',
+    audio: AudioVariant.sub,
+    playUrl: Uri.parse('https://animepahe.pw/play/anime-1/ep-1'),
+  );
+
+  test('enqueue downloads, assembles and cleans up', () async {
+    final client = await clientFor(3);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    expect(done.completedSegments, 3);
+    expect(done.posterUrl, 'https://i.animepahe.pw/posters/naruto.jpg');
+    expect(done.outputPath, isNotNull);
+    final output = File(done.outputPath!.toFilePath());
+    expect(await output.exists(), isTrue);
+    expect(await output.length(), 3 * 64);
+    expect(await Directory('${tasksRoot.path}/${task.taskId}').exists(), isFalse);
+    await repo.dispose();
+  });
+
+  test('delete removes a completed task and its file', () async {
+    final client = await clientFor(3);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+    final output = File(done.outputPath!.toFilePath());
+    expect(await output.exists(), isTrue);
+
+    await repo.delete(task.taskId);
+
+    expect(await output.exists(), isFalse);
+    expect(repo.tasks, isEmpty);
+    await repo.dispose();
+  });
+
+  test('keepTemp retains the task directory', () async {
+    final client = await clientFor(2);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      keepTemp: true,
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    expect(await Directory('${tasksRoot.path}/${task.taskId}').exists(), isTrue);
+    await repo.dispose();
+  });
+
+  test('AES-128 segments are decrypted before writing', () async {
+    final key = Uint8List.fromList(List.generate(16, (i) => i + 1));
+    Uint8List encryptSegment(int index) {
+      final iv = Uint8List(16);
+      ByteData.sublistView(iv).setUint64(8, index, Endian.big);
+      final encrypter = enc.Encrypter(
+        enc.AES(enc.Key(key), mode: enc.AESMode.cbc, padding: 'PKCS7'),
+      );
+      final plain = List<int>.generate(64, (i) => (i + index) % 251);
+      return encrypter.encryptBytes(plain, iv: enc.IV(iv)).bytes;
+    }
+
+    final client = await clientFor(
+      2,
+      encrypted: true,
+      key: key,
+      encryptSegment: encryptSegment,
+    );
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      keepTemp: true,
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    final output = File(done.outputPath!.toFilePath());
+    final content = await output.readAsBytes();
+    final expected = [
+      ...List<int>.generate(64, (i) => i % 251),
+      ...List<int>.generate(64, (i) => (i + 1) % 251),
+    ];
+    expect(content, expected);
+    await repo.dispose();
+  });
+
+  test('failed segment marks the task failed when autoRetry is off',
+      () async {
+    final client = await clientFor(2, failSegment: 1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      autoRetry: false,
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    final failed = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.failed)
+        .timeout(const Duration(seconds: 10));
+
+    expect(failed.lastError, isNotNull);
+
+    int playlistRequests() => lastAdapter.requested
+        .where((uri) => uri.path.endsWith('playlist.m3u8'))
+        .length;
+    final before = playlistRequests();
+    await repo.resume(task.taskId);
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.failed)
+        .timeout(const Duration(seconds: 10));
+    expect(playlistRequests(), before + 1);
+    await repo.dispose();
+  });
+
+  test('cancel stops the task and removes its store', () async {
+    final hold = Completer<void>();
+    final client = await clientFor(2, holdSegments: hold);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await repo.cancel(task.taskId);
+    hold.complete();
+
+    expect(repo.tasks.any((t) => t.taskId == task.taskId), isFalse);
+    expect(
+      await Directory('${tasksRoot.path}/${task.taskId}').exists(),
+      isFalse,
+    );
+    await repo.dispose();
+  });
+
+  test('cancel works on a failed task', () async {
+    final client = await clientFor(2, failSegment: 1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      autoRetry: false,
+    );
+
+    final task = await repo.enqueue(anime(), release());
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.failed)
+        .timeout(const Duration(seconds: 10));
+
+    await repo.cancel(task.taskId);
+
+    expect(repo.tasks.any((t) => t.taskId == task.taskId), isFalse);
+    expect(
+      await Directory('${tasksRoot.path}/${task.taskId}').exists(),
+      isFalse,
+    );
+    await repo.dispose();
+  });
+
+  test('resume downloads only missing or corrupt segments', () async {
+    final client = await clientFor(3);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    const taskId = 't-resume';
+    final now = DateTime.utc(2026, 10, 19);
+    final task = DownloadTask(
+      taskId: taskId,
+      animeSessionId: 'anime-1',
+      animeTitle: 'Naruto',
+      episodeNumber: 1,
+      episodeSessionId: 'ep-1',
+      playUrl: Uri.parse('https://animepahe.pw/play/anime-1/ep-1'),
+      audio: AudioVariant.sub,
+      qualityLabel: '1080p',
+      state: TaskState.paused,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await TaskRegistry(root: tasksRoot).save([task]);
+    await repo.restore();
+
+    final store = SegmentStore(root: tasksRoot, taskId: taskId);
+    final manifest = await store.initialize(
+      totalSegments: 3,
+      episodeNumber: 1,
+      episodeSessionId: 'ep-1',
+      audio: AudioVariant.sub,
+      qualityLabel: '1080p',
+    );
+    manifest.segments[0] = await store.writeSegment(0, [1, 2, 3]);
+    manifest.segments[1] = await store.writeSegment(1, [4, 5, 6]);
+    manifest.segments[2] = await store.writeSegment(2, [7, 8, 9]);
+    await store.writeManifest(manifest);
+    await store.segmentFile(1).writeAsBytes([9, 9, 9]);
+
+    await repo.resume(taskId);
+    final done = await repo
+        .watchTask(taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    expect(done.completedSegments, 3);
+    final segmentRequests = lastAdapter.requested
+        .map((uri) => uri.pathSegments.last)
+        .where((name) => name.startsWith('seg'))
+        .toList();
+    expect(segmentRequests, ['seg1.ts']);
+    await repo.dispose();
+  });
+
+  test('restore demotes mid-flight tasks to paused', () async {
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+    final now = DateTime.utc(2026, 10, 19);
+    await TaskRegistry(root: tasksRoot).save([
+      DownloadTask(
+        taskId: 't-1',
+        animeSessionId: 'a',
+        animeTitle: 'A',
+        episodeNumber: 1,
+        episodeSessionId: 'e',
+        playUrl: Uri.parse('https://animepahe.pw/play/a/e'),
+        audio: AudioVariant.sub,
+        qualityLabel: '1080p',
+        state: TaskState.downloading,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    ]);
+
+    await repo.restore();
+
+    expect(repo.tasks.single.state, TaskState.paused);
+    await repo.dispose();
+  });
+}

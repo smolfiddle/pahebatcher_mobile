@@ -612,6 +612,15 @@ to the WebView transport's configured UA.
 5. **Assemble** — concatenate/remux to MP4.
 6. **Finalize** — verify output, move to library, cleanup.
 
+**Transport Amendment (2026-10-20, approved during P3 device testing).**
+Media CDNs (`vault-*.uwucdn.top`) reject Dart's TLS fingerprint with HTTP 403
+even when User-Agent and Referer match a passing request. Upstream parity is
+achieved with a browser TLS stack (`curl_cffi`, `impersonate="chrome120"`). In
+the app, HLS playlists, AES keys and segments SHALL be fetched through the
+hidden WebView (`fetch()` from the cleared Kwik origin; the CDN allows any
+origin) instead of Dio. CDN requests MUST carry the Kwik page URL as
+`Referer`; a site-origin referer also returns 403.
+
 **Atomic Write Contract**
 
 ```dart
@@ -699,6 +708,21 @@ All done → service.stop()
 
 **Android 15 Note:** `dataSync` has a 6-hour/24-hour cumulative cap on API 35+. Document this; downloads resume when foregrounded. Optional mitigation: `userInitiatedDataTransfer` type if the workload qualifies.
 
+**Q3 Decision (2026-10-20):** Keep `dataSync`. `userInitiatedDataTransfer`
+stays unused for v1: the queue is user-started but can run unattended for long
+periods, and the team has no device evidence that the transfer-type limits
+differ in practice. The 6-hour/24-hour cap is documented, resume-on-foreground
+is implemented, and the decision is revisited if a soak test hits the cap.
+
+**Amendment 2026-10-19 (approved):** The download engine runs in the main
+isolate. `flutter_foreground_task` runs a keep-alive `dataSync` service that
+holds a no-op `TaskHandler` and carries the aggregate notification (FR-10.1);
+segment fetching happens on the main isolate which the service keeps
+prioritized. Rationale: repository state, clearance secure storage and
+Riverpod wiring already live in the main isolate; moving the engine into the
+task isolate added plugin-registration risk with no verified benefit. Revisit
+if device evidence shows the main isolate is killed while the service runs.
+
 #### 8.4 Playback Subsystem
 
 **Stack:** `media_kit` (libmpv), optional `omni_player` for background playback.
@@ -722,6 +746,13 @@ await player.setAudioTrack(tracks[index]);
 
 - Watch for `player.stream.error`.
 - On expiry error: re-run resolution, seek to last known position, resume.
+
+**Amendment 2026-10-20 (approved during P3).** Tapping a completed episode
+(detail row or Downloads tile) SHALL open the downloaded MP4 in the Android app
+chooser, so the user can pick an external player. In-app `media_kit` playback
+remains Phase 4 work. The file is shared through a `FileProvider` authority
+(`<applicationId>.fileprovider`) with a read grant; undownloaded episodes do not
+offer playback.
 
 #### 8.5 Storage Subsystem
 
@@ -754,6 +785,14 @@ await player.setAudioTrack(tracks[index]);
 3. `GET /play/<animeSession>/<episodeSession>` → parse `<a>` with `data-src`/`href` to Kwik.
 4. `GET <kwik-url>` → extract eval-packed JS.
 5. Unpack JS (port of the Dean Edwards p.a.c.k.e.r. algorithm) → extract `source`/`m3u8` URL.
+
+**Referer Amendment (2026-10-20, approved during P3 device testing).**
+Kwik answers HTTP 403 `Attention Required! | Cloudflare` when the request has
+no AnimePahe referer. The WebView load of a Kwik page SHALL send
+`Referer: https://animepahe.pw/`; UA is not the discriminator. The episode
+feed may list a single audio, while the play page exposes one Kwik link set
+per `data-audio`; the download dialog SHALL offer every audio the play page
+publishes for that episode.
 
 **HTML Parsing:** `package:html` with defensive selectors; log raw HTML on parse failure for diagnosis.
 

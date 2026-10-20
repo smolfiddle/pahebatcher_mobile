@@ -24,11 +24,18 @@ final cloudflareRepositoryProvider = Provider<KeystoreCloudflareRepository>((
   );
 });
 
-final httpClientProvider = Provider<PaheHttpClient>((ref) {
+final siteTransportProvider = Provider<WebViewFetchTransport>((ref) {
   final clearance = ref.watch(cloudflareRepositoryProvider);
-  final siteTransport = WebViewFetchTransport(clearance: clearance);
-  ref.onDispose(siteTransport.dispose);
-  return PaheHttpClient(clearance: clearance, siteTransport: siteTransport);
+  final transport = WebViewFetchTransport(clearance: clearance);
+  ref.onDispose(transport.dispose);
+  return transport;
+});
+
+final httpClientProvider = Provider<PaheHttpClient>((ref) {
+  return PaheHttpClient(
+    clearance: ref.watch(cloudflareRepositoryProvider),
+    siteTransport: ref.watch(siteTransportProvider),
+  );
 });
 
 final clearanceBootstrapProvider = FutureProvider<void>((ref) async {

@@ -1,0 +1,183 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:lm_video_download/lm_video_download.dart';
+
+import '../../domain/errors.dart';
+import '../../domain/models/stream_info.dart';
+import '../http/pahe_http_client.dart';
+
+/// A concrete, downloadable HLS rendition: media playlist URL, ordered
+/// segment URLs and optional AES-128 decryption parameters.
+class HlsPlan {
+  const HlsPlan({
+    required this.mediaPlaylistUrl,
+    required this.segments,
+    required this.mediaSequence,
+    this.keyUri,
+    this.ivHex,
+  });
+
+  final Uri mediaPlaylistUrl;
+  final List<Uri> segments;
+  final int mediaSequence;
+  final Uri? keyUri;
+  final String? ivHex;
+
+  int get segmentCount => segments.length;
+}
+
+/// Wraps the `lm_video_download` HLS primitives (parser, decryptor) behind
+/// the app's own pipeline so segment writes stay app-owned (P0/R1 decision).
+class HlsEngine {
+  HlsEngine({required PaheHttpClient http}) : _http = http;
+
+  final PaheHttpClient _http;
+  final Map<String, Future<Uint8List>> _keyCache = {};
+
+  Future<HlsPlan> resolvePlan(
+    StreamInfo stream, {
+    String qualityLabel = '1080p',
+    CancelToken? cancel,
+  }) async {
+    final headers = stream.headers;
+    var playlistUrl = stream.m3u8Url;
+    var content = await _fetchText(playlistUrl, headers, cancel);
+
+    if (HlsParser.isMasterPlaylist(content)) {
+      final variants = HlsParser.parseMasterPlaylist(
+        content,
+        playlistUrl.toString(),
+      );
+      if (variants.isEmpty) {
+        throw const ExtractionException('Master playlist has no variants');
+      }
+      final chosen = _pickVariant(variants, qualityLabel);
+      playlistUrl = Uri.parse(chosen.url);
+      content = await _fetchText(playlistUrl, headers, cancel);
+    }
+
+    final media = HlsParser.parseMediaPlaylist(
+      content,
+      playlistUrl.toString(),
+    );
+    if (media.segments.isEmpty) {
+      throw const ExtractionException('Media playlist has no segments');
+    }
+
+    final encryption = media.encryptionKey;
+    return HlsPlan(
+      mediaPlaylistUrl: playlistUrl,
+      segments: media.segments.map(Uri.parse).toList(),
+      mediaSequence: media.mediaSequence,
+      keyUri: encryption == null ? null : Uri.parse(encryption.url),
+      ivHex: encryption?.ivHex,
+    );
+  }
+
+  /// Fetches one segment and decrypts it when the playlist declared AES-128.
+  Future<Uint8List> fetchSegment(
+    HlsPlan plan,
+    int index, {
+    required Map<String, String> headers,
+    CancelToken? cancel,
+  }) async {
+    final data = await _fetchBytes(plan.segments[index], headers, cancel);
+    final keyUri = plan.keyUri;
+    if (keyUri == null) return data;
+
+    final keyFuture = _keyCache.putIfAbsent(
+      keyUri.toString(),
+      () => _fetchBytes(keyUri, headers, cancel),
+    );
+    final Uint8List keyBytes;
+    try {
+      keyBytes = await keyFuture;
+    } catch (_) {
+      _keyCache.remove(keyUri.toString());
+      rethrow;
+    }
+    if (keyBytes.length != 16) {
+      throw ExtractionException(
+        'Decryption key for ${keyUri.host} is ${keyBytes.length} bytes, '
+        'expected 16',
+      );
+    }
+    return HlsDecryptor.decrypt(
+      encryptedData: data,
+      keyBytes: keyBytes,
+      keyConfig: HlsEncryptionKey(
+        method: 'AES-128',
+        url: keyUri.toString(),
+        ivHex: plan.ivHex,
+      ),
+      segmentIndex: index,
+      mediaSequenceStart: plan.mediaSequence,
+    );
+  }
+
+  Future<String> _fetchText(
+    Uri uri,
+    Map<String, String> streamHeaders,
+    CancelToken? cancel,
+  ) async {
+    final data = await _fetchBytes(uri, streamHeaders, cancel);
+    return utf8.decode(data, allowMalformed: true);
+  }
+
+  Future<Uint8List> _fetchBytes(
+    Uri uri,
+    Map<String, String> streamHeaders,
+    CancelToken? cancel,
+  ) async {
+    final response = await _http.getBytes(
+      uri,
+      userAgent: streamHeaders['User-Agent'],
+      referer: streamHeaders['Referer'],
+      cancelToken: cancel,
+    );
+    final data = response.data;
+    if (data == null || data.isEmpty) {
+      throw NetworkException('Empty payload from ${uri.host}');
+    }
+    return data is Uint8List ? data : Uint8List.fromList(data);
+  }
+
+  static HlsVariantStream _pickVariant(
+    List<HlsVariantStream> variants,
+    String qualityLabel,
+  ) {
+    final target =
+        int.tryParse(
+          RegExp(r'\d+').firstMatch(qualityLabel)?.group(0) ?? '',
+        ) ??
+        1080;
+
+    HlsVariantStream? best;
+    int? bestHeight;
+    HlsVariantStream? lowest;
+    int? lowestHeight;
+
+    for (final variant in variants) {
+      final height = _height(variant.resolution);
+      if (height == null) continue;
+      if (height <= target && (bestHeight == null || height > bestHeight)) {
+        best = variant;
+        bestHeight = height;
+      }
+      if (lowestHeight == null || height < lowestHeight) {
+        lowest = variant;
+        lowestHeight = height;
+      }
+    }
+    return best ?? lowest ?? variants.first;
+  }
+
+  static int? _height(String? resolution) {
+    if (resolution == null) return null;
+    final match = RegExp(r'(\d+)x(\d+)').firstMatch(resolution);
+    if (match != null) return int.tryParse(match.group(2)!);
+    return int.tryParse(resolution);
+  }
+}

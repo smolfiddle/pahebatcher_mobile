@@ -4,12 +4,13 @@ The specification file `spec_flutter_pahebatcher.md` is the source of truth.
 Read it before any implementation work. If reality contradicts it, stop and
 ask; spec amendments are deliberate and attributed, never silent.
 
-Current stage: Phase 2 implementation complete (search, episode listing,
-clearance transport). Evidence: `docs/P0_EVIDENCE.md`, `docs/P1_EVIDENCE.md`,
-`docs/P2_EVIDENCE.md`. The P2 exit criteria are met on the API 36.1 emulator
-and await human acceptance; do not start Phase 3 (download engine) feature
-work until they are accepted. Spec 8.1 carries an approved transport amendment
-(WebView `fetch()` bridge) dated 2026-10-19.
+Current stage: Phase 3 implemented and device-tested on a physical TECNO KL6
+(Android 14); P3 acceptance is pending and T-10 (30-minute foreground-service
+soak) is not met yet. Evidence: `docs/P0_EVIDENCE.md` through
+`docs/P3_EVIDENCE.md`. Do not start Phase 4 (playback) feature work beyond the
+approved external-player chooser until P3 is accepted. Spec 8.2 and 8.6 carry
+approved transport/referer amendments; 8.4 carries the external-player
+amendment (all dated 2026-10-20).
 
 ## Non-negotiables
 

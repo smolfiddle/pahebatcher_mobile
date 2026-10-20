@@ -6,8 +6,9 @@ changing code.
 
 ## Status
 
-Phase 2 complete on the API 36.1 emulator, awaiting acceptance. No download or
-playback features yet.
+Phase 3 implemented and device-tested on a physical TECNO KL6 (Android 14,
+arm64). P3 exit criteria are met except T-10 (foreground-service survival soak),
+which remains open; human acceptance is pending.
 
 - P0/R1: `lm_video_download` audit. The package does not expose per-segment
   hooks and does not perform atomic segment writes. An app-owned segment store
@@ -20,10 +21,16 @@ playback features yet.
   policy, challenge recovery. Spec 8.1 carries an approved amendment: site
   requests run through a hidden WebView `fetch()` transport because Cloudflare
   rejects Dart's TLS fingerprint even with a valid clearance cookie.
+- P3: HLS engine with atomic segment store and resume, foreground keep-alive
+  service, downloads UI (pause/resume/retry/cancel/delete, batch select and
+  batch delete), per-episode SUB/DUB choice, and an external player chooser for
+  completed downloads. Spec 8.2 and 8.6 carry approved transport/referer
+  amendments; 8.4 carries the external-player amendment.
 
 Evidence and decisions live in [`docs/P0_EVIDENCE.md`](docs/P0_EVIDENCE.md),
-[`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md) and
-[`docs/P2_EVIDENCE.md`](docs/P2_EVIDENCE.md).
+[`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md),
+[`docs/P2_EVIDENCE.md`](docs/P2_EVIDENCE.md) and
+[`docs/P3_EVIDENCE.md`](docs/P3_EVIDENCE.md).
 
 ## Requirements
 
@@ -43,12 +50,15 @@ flutter run -d <device-id>
 
 ## Open loops
 
-- WebView clearance has not been proven on a physical arm64 API 34 device; only
-  the API 36.1 x86_64 emulator was used.
-- Kwik in-page extraction (`resolveStream`) is implemented but not verified
-  end-to-end on device; no P2 UI path reaches it.
-- Poster thumbnails show placeholders on the emulator; the image pipeline still
-  uses the blocked Dio path.
+- T-10 is open: foreground-service survival across 30 minutes of backgrounding
+  has not been recorded. The notification channel exists on device, but the
+  service record was not observed during the short attempt.
+- Only “Saga of Tanya the Evil” has been exercised end-to-end; other series and
+  dual-audio pages are unverified on device.
+- Downloads tiles can briefly show the poster placeholder while the poster
+  loads, or keep it for tasks persisted before `posterUrl` existed.
+- In-app playback (`media_kit`), track switching, watchlist and export remain
+  future/Phase 4 work; completed episodes open in an external player chooser.
 - Manual-entry clearance and expiry handling are unit-tested only.
-- The HLS engine wrapper, foreground service, playback, and export paths are
-  not implemented.
+- Android 15+ `dataSync` has a 6-hour/24-hour cap; downloads resume when the app
+  is foregrounded (spec 8.3).

@@ -10,6 +10,23 @@ abstract class PaheTransport {
     CancelToken? cancelToken,
   });
 
+  /// Loads [uri] as a real page and returns its HTML. Needed for hosts that
+  /// reject non-browser clients but cannot be reached with a cross-origin
+  /// `fetch()` (Kwik).
+  Future<Response<String>> getPageHtml(
+    Uri uri, {
+    CancelToken? cancelToken,
+  });
+
+  /// Fetches a binary payload (HLS playlist, key or segment). Media CDNs
+  /// reject Dart's TLS fingerprint even with correct headers, so the WebView
+  /// transport performs these requests inside the browser engine.
+  Future<Response<List<int>>> getBytes(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    CancelToken? cancelToken,
+  });
+
   Future<void> dispose();
 }
 
@@ -27,6 +44,31 @@ class DioTransport implements PaheTransport {
     return _dio.get<String>(
       uri.toString(),
       options: Options(responseType: ResponseType.plain, headers: headers),
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
+  Future<Response<String>> getPageHtml(
+    Uri uri, {
+    CancelToken? cancelToken,
+  }) {
+    return _dio.get<String>(
+      uri.toString(),
+      options: Options(responseType: ResponseType.plain),
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
+  Future<Response<List<int>>> getBytes(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    CancelToken? cancelToken,
+  }) {
+    return _dio.get<List<int>>(
+      uri.toString(),
+      options: Options(responseType: ResponseType.bytes, headers: headers),
       cancelToken: cancelToken,
     );
   }

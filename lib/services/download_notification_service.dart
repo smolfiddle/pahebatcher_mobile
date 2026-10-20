@@ -1,0 +1,131 @@
+import 'dart:async';
+
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+
+import '../domain/models/download_task.dart';
+
+/// Entry point for the task isolate; the handler is intentionally a no-op
+/// (spec 8.3 amendment): the service exists to keep the process prioritized
+/// and to show the aggregate notification.
+@pragma('vm:entry-point')
+void downloadServiceStartCallback() {
+  FlutterForegroundTask.setTaskHandler(_KeepAliveTaskHandler());
+}
+
+class _KeepAliveTaskHandler extends TaskHandler {
+  @override
+  Future<void> onStart(DateTime timestamp, TaskStarter starter) async {}
+
+  @override
+  void onRepeatEvent(DateTime timestamp) {}
+
+  @override
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
+}
+
+/// Owns the download foreground service: start on first active task, throttled
+/// notification updates, stop when the queue drains (FR-10.1).
+class DownloadNotificationService {
+  DownloadNotificationService({
+    DateTime Function()? clock,
+    this.minUpdateInterval = const Duration(seconds: 1),
+  }) : _clock = clock ?? DateTime.now;
+
+  final DateTime Function() _clock;
+  final Duration minUpdateInterval;
+
+  DateTime? _lastUpdate;
+  String? _lastText;
+
+  static void init() {
+    FlutterForegroundTask.init(
+      androidNotificationOptions: AndroidNotificationOptions(
+        channelId: 'pahebatcher_downloads',
+        channelName: 'Downloads',
+        channelDescription: 'Active episode downloads',
+        channelImportance: NotificationChannelImportance.LOW,
+        priority: NotificationPriority.LOW,
+        onlyAlertOnce: true,
+      ),
+      iosNotificationOptions: const IOSNotificationOptions(
+        showNotification: false,
+      ),
+      foregroundTaskOptions: ForegroundTaskOptions(
+        eventAction: ForegroundTaskEventAction.nothing(),
+        allowWakeLock: true,
+        allowWifiLock: true,
+        allowAutoRestart: false,
+        stopWithTask: true,
+      ),
+    );
+  }
+
+  /// Starts the service when needed and refreshes the notification text.
+  Future<void> ensureRunning(String text) async {
+    if (await FlutterForegroundTask.isRunningService) {
+      await _push(text, force: false);
+      return;
+    }
+    if (await FlutterForegroundTask.checkNotificationPermission() !=
+        NotificationPermission.granted) {
+      await FlutterForegroundTask.requestNotificationPermission();
+    }
+    final result = await FlutterForegroundTask.startService(
+      serviceTypes: const [ForegroundServiceTypes.dataSync],
+      notificationTitle: 'PaheBatcher downloads',
+      notificationText: text,
+      callback: downloadServiceStartCallback,
+    );
+    if (result is ServiceRequestFailure) {
+      _lastUpdate = null;
+      return;
+    }
+    _lastUpdate = _clock();
+    _lastText = text;
+  }
+
+  Future<void> stop() async {
+    if (await FlutterForegroundTask.isRunningService) {
+      await FlutterForegroundTask.stopService();
+    }
+    _lastUpdate = null;
+    _lastText = null;
+  }
+
+  Future<void> _push(String text, {required bool force}) async {
+    if (text == _lastText) return;
+    final now = _clock();
+    final last = _lastUpdate;
+    if (!force && last != null && now.difference(last) < minUpdateInterval) {
+      return;
+    }
+    final result = await FlutterForegroundTask.updateService(
+      notificationText: text,
+    );
+    if (result is! ServiceRequestFailure) {
+      _lastUpdate = now;
+      _lastText = text;
+    }
+  }
+
+  /// Aggregate progress line shared by the notification and the UI header.
+  static String describe(List<DownloadTask> tasks) {
+    final active = tasks.where((task) => !task.isTerminal).toList();
+    if (active.isEmpty) return 'Idle';
+    final downloading = active
+        .where((task) => task.state == TaskState.downloading)
+        .length;
+    final queued = active.length - downloading;
+    final total = active.fold<int>(0, (sum, task) => sum + task.totalSegments);
+    final done = active.fold<int>(
+      0,
+      (sum, task) => sum + task.completedSegments,
+    );
+    final percent = total <= 0 ? 0 : (done * 100 / total).round();
+    return [
+      if (downloading > 0) '$downloading downloading',
+      if (queued > 0) '$queued queued',
+      '$percent%',
+    ].join(' \u00b7 ');
+  }
+}

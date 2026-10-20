@@ -10,9 +10,7 @@ import '../repositories/cloudflare_repository.dart';
 import 'challenge_detection.dart';
 import 'pahe_transport.dart';
 
-const String kDefaultUserAgent =
-    'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 '
-    '(KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36';
+export 'challenge_detection.dart' show kDefaultUserAgent, kTargetUrl;
 
 class RetryPolicy {
   const RetryPolicy({
@@ -60,7 +58,13 @@ class PaheHttpClient {
     r'^(?:[a-z0-9-]+\.)*animepahe\.(?:pw|com|org)$',
   );
 
+  static final _kwikHostPattern = RegExp(
+    r'^(?:[a-z0-9-]+\.)*kwik\.(?:si|cx|pw|gg|me|net|to|in|cc)$',
+  );
+
   bool _isSiteHost(String host) => _siteHostPattern.hasMatch(host);
+
+  bool _isKwikHost(String host) => _kwikHostPattern.hasMatch(host);
 
   Future<Map<String, String>> _headers({
     required bool attachClearance,
@@ -113,6 +117,9 @@ class PaheHttpClient {
     CancelToken? cancelToken,
   ) {
     final transport = _siteTransport;
+    if (transport != null && _isKwikHost(uri.host)) {
+      return transport.getPageHtml(uri, cancelToken: cancelToken);
+    }
     if (transport != null && _isSiteHost(uri.host)) {
       final headers = <String, String>{};
       options.headers?.forEach((key, value) {
@@ -157,12 +164,54 @@ class PaheHttpClient {
     return decoded;
   }
 
-  Future<Response<String>> _withRetry(
-    Future<Response<String>> Function(Options options) send, {
+  /// Raw bytes for CDN payloads (HLS segments, decryption keys). The site
+  /// transport handles them because media CDNs reject Dart's TLS fingerprint
+  /// (the browser engine passes); without a transport this uses Dio.
+  Future<Response<List<int>>> getBytes(
+    Uri uri, {
+    CancelToken? cancelToken,
+    String? userAgent,
+    String? referer,
+    Map<String, String> extraHeaders = const {},
+  }) {
+    final transport = _siteTransport;
+    return _withRetry<List<int>>(
+      uri: uri,
+      (options) {
+        if (transport != null) {
+          final headers = <String, String>{
+            for (final entry
+                in (options.headers ?? const <String, dynamic>{}).entries)
+              if (entry.value != null) entry.key: '${entry.value}',
+          };
+          return transport.getBytes(
+            uri,
+            headers: headers,
+            cancelToken: cancelToken,
+          );
+        }
+        return _dio.get<List<int>>(
+          uri.toString(),
+          options: options,
+          cancelToken: cancelToken,
+        );
+      },
+      attachClearance: false,
+      userAgent: userAgent,
+      referer: referer,
+      responseType: ResponseType.bytes,
+      extraHeaders: extraHeaders,
+    );
+  }
+
+  Future<Response<T>> _withRetry<T>(
+    Future<Response<T>> Function(Options options) send, {
     required Uri uri,
     required bool attachClearance,
     String? userAgent,
     String? referer,
+    ResponseType responseType = ResponseType.plain,
+    Map<String, String> extraHeaders = const {},
   }) async {
     Object? lastError;
     for (var attempt = 1; attempt <= retry.attempts; attempt++) {
@@ -170,6 +219,7 @@ class PaheHttpClient {
         final headers = await _headers(attachClearance: attachClearance);
         if (userAgent != null) headers['User-Agent'] = userAgent;
         if (referer != null) headers['Referer'] = referer;
+        headers.addAll(extraHeaders);
         if (kDebugMode) {
           debugPrint(
             'PaheHTTP ${uri.host}${uri.path} attempt=$attempt '
@@ -178,15 +228,15 @@ class PaheHttpClient {
           );
         }
         final response = await send(
-          Options(responseType: ResponseType.plain, headers: headers),
+          Options(responseType: responseType, headers: headers),
         );
-        final body = response.data ?? '';
+        final data = response.data;
         if (kDebugMode) {
           debugPrint(
             'PaheHTTP ${uri.host}${uri.path} status=${response.statusCode}',
           );
         }
-        if (looksLikeChallengeBody(body)) {
+        if (data is String && looksLikeChallengeBody(data)) {
           await _clearance.invalidate();
           throw const ChallengeRequiredException();
         }

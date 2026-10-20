@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/models/anime.dart';
 import '../providers/search_providers.dart';
+import '../widgets/anime_poster.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/error_view.dart';
 import 'anime_detail_screen.dart';
@@ -149,7 +150,7 @@ class _AnimeCard extends StatelessWidget {
           Expanded(
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: _Poster(url: anime.posterUrl, title: anime.title),
+              child: AnimePoster(url: anime.posterUrl, title: anime.title),
             ),
           ),
           const SizedBox(height: 8),
@@ -170,39 +171,6 @@ class _AnimeCard extends StatelessWidget {
             ),
         ],
       ),
-    );
-  }
-}
-
-class _Poster extends StatelessWidget {
-  const _Poster({required this.url, required this.title});
-
-  final String? url;
-  final String title;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final fallback = Container(
-      color: theme.colorScheme.surfaceContainerHighest,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(8),
-      child: Text(
-        title,
-        textAlign: TextAlign.center,
-        maxLines: 4,
-        overflow: TextOverflow.ellipsis,
-        style: theme.textTheme.bodySmall,
-      ),
-    );
-    if (url == null) return fallback;
-    return Image.network(
-      url!,
-      fit: BoxFit.cover,
-      width: double.infinity,
-      loadingBuilder: (context, child, progress) =>
-          progress == null ? child : fallback,
-      errorBuilder: (context, error, stackTrace) => fallback,
     );
   }
 }

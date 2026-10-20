@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/data/repositories/animepahe_repository.dart';
 import 'package:pahebatcher/domain/errors.dart';
 import 'package:pahebatcher/domain/models/anime.dart';
+import 'package:pahebatcher/domain/models/audio_variant.dart';
 import 'package:pahebatcher/domain/models/stream_info.dart';
 import 'package:pahebatcher/presentation/providers/search_providers.dart';
 
@@ -35,6 +36,14 @@ class FakeAnimePaheRepository implements AnimePaheRepository {
     CancelToken? cancel,
   }) {
     throw UnimplementedError();
+  }
+
+  @override
+  Future<Set<AudioVariant>> availableAudio(
+    AnimeRelease release, {
+    CancelToken? cancel,
+  }) async {
+    return {release.audio};
   }
 }
 

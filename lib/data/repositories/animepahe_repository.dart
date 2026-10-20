@@ -21,6 +21,14 @@ abstract class AnimePaheRepository {
     int quality = 1080,
     CancelToken? cancel,
   });
+
+  /// Which audio tracks this episode actually offers. AnimePahe pages list a
+  /// single audio in the episode feed, but the play page exposes one Kwik
+  /// link set per available language.
+  Future<Set<AudioVariant>> availableAudio(
+    AnimeRelease release, {
+    CancelToken? cancel,
+  });
 }
 
 class DefaultAnimePaheRepository implements AnimePaheRepository {
@@ -163,6 +171,22 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
       throw ParseException('Page $requestedPage returned no episodes');
     }
     return detail;
+  }
+
+  @override
+  Future<Set<AudioVariant>> availableAudio(
+    AnimeRelease release, {
+    CancelToken? cancel,
+  }) async {
+    final playResponse = await _http.getText(
+      release.playUrl,
+      cancelToken: cancel,
+    );
+    final entries = _parser.parseResolutionButtons(playResponse.data ?? '');
+    if (entries.isEmpty) return {release.audio};
+    return entries
+        .map((entry) => entry.isDub ? AudioVariant.dub : AudioVariant.sub)
+        .toSet();
   }
 
   @override

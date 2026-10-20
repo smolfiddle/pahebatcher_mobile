@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/app.dart';
 import 'package:pahebatcher/data/repositories/config_repository.dart';
 import 'package:pahebatcher/domain/models/app_config.dart';
+import 'package:pahebatcher/domain/models/download_task.dart';
 import 'package:pahebatcher/presentation/providers/config_providers.dart';
+import 'package:pahebatcher/presentation/providers/download_providers.dart';
 
 class _MemoryConfigRepository extends ConfigRepository {
   _MemoryConfigRepository({super.directoryProvider});
@@ -35,7 +37,12 @@ void main() {
     await tester.runAsync(() async {
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [configRepositoryProvider.overrideWithValue(repository)],
+          overrides: [
+            configRepositoryProvider.overrideWithValue(repository),
+            downloadsProvider.overrideWith(
+              (ref) => Stream.value(const <DownloadTask>[]),
+            ),
+          ],
           child: const PaheBatcherApp(),
         ),
       );

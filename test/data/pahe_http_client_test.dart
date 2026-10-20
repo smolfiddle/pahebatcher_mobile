@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/data/http/pahe_http_client.dart';
+import 'package:pahebatcher/data/http/pahe_transport.dart';
 import 'package:pahebatcher/data/repositories/clearance_store.dart';
 import 'package:pahebatcher/data/repositories/cloudflare_repository.dart';
 import 'package:pahebatcher/domain/errors.dart';
@@ -54,6 +55,57 @@ ResponseBody jsonBody(Object data, {int status = 200}) {
       Headers.contentTypeHeader: ['application/json'],
     },
   );
+}
+
+class FakeTransport implements PaheTransport {
+  final textCalls = <Uri>[];
+  final pageCalls = <Uri>[];
+  final bytesCalls = <Uri>[];
+
+  @override
+  Future<Response<String>> getText(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    CancelToken? cancelToken,
+  }) async {
+    textCalls.add(uri);
+    return Response<String>(
+      requestOptions: RequestOptions(path: uri.toString()),
+      statusCode: 200,
+      data: 'site-body',
+    );
+  }
+
+  @override
+  Future<Response<String>> getPageHtml(
+    Uri uri, {
+    CancelToken? cancelToken,
+  }) async {
+    pageCalls.add(uri);
+    return Response<String>(
+      requestOptions: RequestOptions(path: uri.toString()),
+      statusCode: 200,
+      data: '<html>kwik-body</html>',
+    );
+  }
+
+
+  @override
+  Future<Response<List<int>>> getBytes(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    CancelToken? cancelToken,
+  }) async {
+    bytesCalls.add(uri);
+    return Response<List<int>>(
+      requestOptions: RequestOptions(path: uri.toString()),
+      statusCode: 200,
+      data: const [1, 2, 3],
+    );
+  }
+
+  @override
+  Future<void> dispose() async {}
 }
 
 void main() {
@@ -206,5 +258,26 @@ void main() {
     expect(request.headers['User-Agent'], 'custom-ua');
     expect(request.headers.containsKey('Cookie'), isFalse);
     expect(request.headers['Referer'], 'https://animepahe.pw/play/x/y');
+  });
+
+  test('routes site and kwik hosts through the browser transport', () async {
+    final adapter = FakeAdapter((options) async => jsonBody({'ok': true}));
+    final transport = FakeTransport();
+    final dio = Dio()..httpClientAdapter = adapter;
+    final client = PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      siteTransport: transport,
+      retry: const RetryPolicy(attempts: 1, baseDelay: Duration.zero),
+      sleep: (_) async {},
+    );
+
+    await client.getText(Uri.parse('https://animepahe.pw/api'));
+    await client.getText(Uri.parse('https://kwik.cx/e/abc'));
+    await client.getText(Uri.parse('https://cdn.example.com/file.ts'));
+
+    expect(transport.textCalls.single.host, 'animepahe.pw');
+    expect(transport.pageCalls.single.host, 'kwik.cx');
+    expect(adapter.requests.single.uri.host, 'cdn.example.com');
   });
 }
