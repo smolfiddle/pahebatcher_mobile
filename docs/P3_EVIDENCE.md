@@ -214,3 +214,41 @@ Open loop: Android 14+ and OEM background limits can still kill the app
 activity. The proxy and its WebView fetches live in the app process, so the
 `mediaPlayback` service reduces but does not eliminate that risk. T-10 remains
 open.
+
+## Addendum 2026-10-21: downloads grouped by series
+
+The Downloads tab now groups tasks by normalized series title, falls back to
+the anime session id when the title is empty, and sorts episodes ascending with
+SUB before DUB. Each group shows a poster, title, download count, and per-state
+counts. Groups can collapse and keep that state through task updates and tab
+switches. Group order uses the newest task creation time, so a running download
+does not reorder the list as progress changes.
+
+Device check on the TECNO KL6: two series were downloaded manually through the
+app, with two episodes each. The tab showed `2 downloads · 2 done` per group,
+correct posters and episode numbers, and tapping a header collapsed it. After a
+force-stop and relaunch both groups and all four tasks returned.
+
+Evidence: `docs/evidence/downloads-grouping/00-grouped.png`,
+`01-collapsed.png`, `02-relaunch.png`, and `checksums.txt`.
+
+Command receipts:
+
+```
+flutter analyze
+No issues found! (ran in 7.3s)
+
+flutter test --concurrency=1
++122: All tests passed!
+
+flutter build apk --release --target-platform android-arm64
+✓ Built build/app/outputs/flutter-apk/app-release.apk (23.7MB)
+```
+
+APK SHA-256:
+`69d46799bf6f953f263dbb8b2e57656d33adcce6c15be62c48b5652fbf58effd`.
+
+The full-suite run also exposed a race in `_pump`: a re-resumed task could
+remove the newer run from `_running`, letting `dispose` return while a write
+was still pending. The cleanup now checks that the completed future is still
+the tracked one. The failed-segment retry test passes repeatedly.

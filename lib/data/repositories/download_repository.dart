@@ -339,9 +339,13 @@ class DefaultDownloadRepository implements DownloadRepository {
       if (runtime == null || runtime.running || runtime.paused) continue;
       runtime.running = true;
       final run = _runTask(task.taskId);
-      _running[task.taskId] = run.whenComplete(() {
-        _running.remove(task.taskId);
+      late final Future<void> tracked;
+      tracked = run.whenComplete(() {
+        if (identical(_running[task.taskId], tracked)) {
+          _running.remove(task.taskId);
+        }
       });
+      _running[task.taskId] = tracked;
     }
     _prefetchResolutions(queued, settings.resolveAhead);
   }

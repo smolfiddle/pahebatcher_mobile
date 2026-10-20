@@ -22,8 +22,9 @@ which remains open; human acceptance is pending.
   requests run through a hidden WebView `fetch()` transport because Cloudflare
   rejects Dart's TLS fingerprint even with a valid clearance cookie.
 - P3: HLS engine with atomic segment store and resume, foreground keep-alive
-  service, downloads UI (pause/resume/retry/cancel/delete, batch select and
-  batch delete), per-episode SUB/DUB choice, the Android chooser for completed
+  service, downloads UI grouped by series (pause/resume/retry/cancel/delete,
+  batch select and batch delete), per-episode SUB/DUB choice, the Android
+  chooser for completed
   downloads, and mpv for HLS streams. Streaming uses a tokenized loopback HLS
   proxy so the player does not need the AnimePahe/Kwik Referer or UA, plus a
   `mediaPlayback` foreground service so Android does not freeze the proxy while

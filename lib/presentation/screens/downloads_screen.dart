@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/download_repository.dart';
+import '../../domain/models/download_series_group.dart';
 import '../../domain/models/download_task.dart';
 import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
@@ -79,9 +80,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 onPressed: _clearSelection,
               )
             : null,
-        title: Text(
-          _selecting ? '${_selected.length} selected' : 'Downloads',
-        ),
+        title: Text(_selecting ? '${_selected.length} selected' : 'Downloads'),
         actions: [
           if (_selecting)
             IconButton(
@@ -103,26 +102,85 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
           if (tasks.isEmpty) {
             return const EmptyState(
               title: 'No downloads yet',
-              message: 'Queue episodes from an anime page and their progress '
+              message:
+                  'Queue episodes from an anime page and their progress '
                   'shows up here.',
             );
           }
+          final groups = groupDownloadsBySeries(tasks);
           return ListView.separated(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            itemCount: tasks.length,
+            itemCount: groups.length,
             separatorBuilder: (context, index) => const Divider(height: 1),
             itemBuilder: (context, index) {
-              final task = tasks[index];
-              return _TaskTile(
-                task: task,
+              final group = groups[index];
+              return _SeriesTile(
+                group: group,
                 selecting: _selecting,
-                selected: _selected.contains(task.taskId),
-                onToggle: () => _toggleSelection(task),
+                isSelected: (task) => _selected.contains(task.taskId),
+                onToggle: _toggleSelection,
               );
             },
           );
         },
       ),
+    );
+  }
+}
+
+class _SeriesTile extends StatelessWidget {
+  const _SeriesTile({
+    required this.group,
+    required this.selecting,
+    required this.isSelected,
+    required this.onToggle,
+  });
+
+  final DownloadSeriesGroup group;
+  final bool selecting;
+  final bool Function(DownloadTask task) isSelected;
+  final void Function(DownloadTask task) onToggle;
+
+  String get _summary {
+    final parts = <String>[
+      '${group.tasks.length} '
+          '${group.tasks.length == 1 ? 'download' : 'downloads'}',
+      if (group.completedCount > 0) '${group.completedCount} done',
+      if (group.activeCount > 0) '${group.activeCount} active',
+      if (group.pausedCount > 0) '${group.pausedCount} paused',
+      if (group.failedCount > 0) '${group.failedCount} failed',
+    ];
+    return parts.join(' \u00b7 ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      key: ValueKey('download-group-${group.key}'),
+      initiallyExpanded: true,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: SizedBox(
+          width: 44,
+          height: 62,
+          child: AnimePoster(url: group.posterUrl, title: group.title),
+        ),
+      ),
+      title: Text(group.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(_summary),
+      children: [
+        for (var index = 0; index < group.tasks.length; index++) ...[
+          if (index > 0) const Divider(height: 1, indent: 72),
+          _TaskTile(
+            task: group.tasks[index],
+            selecting: selecting,
+            selected: isSelected(group.tasks[index]),
+            onToggle: () => onToggle(group.tasks[index]),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -156,6 +214,7 @@ class _TaskTile extends ConsumerWidget {
         : null;
     final subtitle = [
       _stateLabel(task.state),
+      task.qualityLabel,
       if (task.totalSegments > 0)
         '${task.completedSegments}/${task.totalSegments} segments',
       if (task.lastError != null) task.lastError!,
@@ -165,31 +224,29 @@ class _TaskTile extends ConsumerWidget {
         : null;
 
     return ListTile(
+      key: ValueKey('download-task-${task.taskId}'),
       selected: selected,
       onLongPress: onToggle,
       onTap: selecting
           ? onToggle
           : playablePath == null
-              ? null
-              : () => _play(context, ref, playablePath),
+          ? null
+          : () => _play(context, ref, playablePath),
       leading: selecting
           ? Checkbox(value: selected, onChanged: (_) => onToggle())
-          : ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: SizedBox(
-                width: 44,
-                height: 62,
-                child: AnimePoster(
-                  url: task.posterUrl,
-                  title: task.animeTitle,
-                  fit: BoxFit.cover,
+          : CircleAvatar(
+              radius: 18,
+              backgroundColor: theme.colorScheme.primaryContainer,
+              child: Text(
+                '${task.episodeNumber}',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onPrimaryContainer,
                 ),
               ),
             ),
       title: Text(
-        '${task.animeTitle} \u00b7 '
-        'E${task.episodeNumber.toString().padLeft(3, '0')} '
-        '(${task.audio.name.toUpperCase()})',
+        'E${task.episodeNumber.toString().padLeft(3, '0')} \u00b7 '
+        '${task.audio.name.toUpperCase()}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -208,44 +265,47 @@ class _TaskTile extends ConsumerWidget {
       trailing: selecting
           ? null
           : Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (task.isResumable && task.state != TaskState.paused)
-            IconButton(
-              tooltip: 'Pause',
-              icon: const Icon(Icons.pause),
-              onPressed: () => _withRepository(
-                ref,
-                (repository) => repository.pause(task.taskId),
-              ),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (task.isResumable && task.state != TaskState.paused)
+                  IconButton(
+                    tooltip: 'Pause',
+                    icon: const Icon(Icons.pause),
+                    onPressed: () => _withRepository(
+                      ref,
+                      (repository) => repository.pause(task.taskId),
+                    ),
+                  ),
+                if (task.state == TaskState.paused ||
+                    task.state == TaskState.failed)
+                  IconButton(
+                    tooltip: task.state == TaskState.failed
+                        ? 'Retry'
+                        : 'Resume',
+                    icon: const Icon(Icons.play_arrow),
+                    onPressed: () => _withRepository(
+                      ref,
+                      (repository) => repository.resume(task.taskId),
+                    ),
+                  ),
+                if (task.state == TaskState.completed)
+                  IconButton(
+                    tooltip: 'Delete download',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => _confirmDelete(context, ref, task.taskId),
+                  ),
+                if (task.state != TaskState.completed &&
+                    task.state != TaskState.cancelled)
+                  IconButton(
+                    tooltip: 'Cancel',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => _withRepository(
+                      ref,
+                      (repository) => repository.cancel(task.taskId),
+                    ),
+                  ),
+              ],
             ),
-          if (task.state == TaskState.paused || task.state == TaskState.failed)
-            IconButton(
-              tooltip: task.state == TaskState.failed ? 'Retry' : 'Resume',
-              icon: const Icon(Icons.play_arrow),
-              onPressed: () => _withRepository(
-                ref,
-                (repository) => repository.resume(task.taskId),
-              ),
-            ),
-          if (task.state == TaskState.completed)
-            IconButton(
-              tooltip: 'Delete download',
-              icon: const Icon(Icons.delete_outline),
-              onPressed: () => _confirmDelete(context, ref, task.taskId),
-            ),
-          if (task.state != TaskState.completed &&
-              task.state != TaskState.cancelled)
-            IconButton(
-              tooltip: 'Cancel',
-              icon: const Icon(Icons.close),
-              onPressed: () => _withRepository(
-                ref,
-                (repository) => repository.cancel(task.taskId),
-              ),
-            ),
-        ],
-      ),
     );
   }
 
@@ -297,11 +357,7 @@ class _TaskTile extends ConsumerWidget {
     }
   }
 
-  Future<void> _play(
-    BuildContext context,
-    WidgetRef ref,
-    String path,
-  ) async {
+  Future<void> _play(BuildContext context, WidgetRef ref, String path) async {
     final messenger = ScaffoldMessenger.of(context);
     final result = await ref.read(externalPlayerProvider).openFile(path);
     if (!result.ok && context.mounted) {

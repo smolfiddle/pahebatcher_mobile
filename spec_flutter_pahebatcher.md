@@ -907,7 +907,7 @@ Push routes: Anime Detail, Player, Session Detail, Onboarding, Challenge, Manual
 | :--------------- | :--------------------------------------------------------------------------- | :--------------------------------- |
 | **Search**       | Search bar, result grid (poster, title, meta)                                | idle, loading, empty, error        |
 | **Anime Detail** | Hero poster, synopsis, episode list, SUB/DUB chip, "Download All" CTA        | loading, populated, empty          |
-| **Downloads**    | Active task cards with progress bars, per-task actions (pause/resume/cancel) | empty, active, mixed               |
+| **Downloads**    | Series-grouped task cards with progress bars, per-task actions (pause/resume/cancel) | empty, active, mixed               |
 | **Player**       | Video surface, track selector, quality selector, next/prev                   | loading, playing, buffering, error |
 | **Watchlist**    | List of tracked anime with last-checked and new-episode badges               | empty, populated                   |
 | **Settings**     | Config form, manual clearance section, debug log viewer                      | —                                  |
