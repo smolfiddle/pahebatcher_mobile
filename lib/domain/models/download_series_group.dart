@@ -14,6 +14,8 @@ class DownloadSeriesGroup {
   final String? posterUrl;
   final List<DownloadTask> tasks;
 
+  String get animeSessionId => tasks.first.animeSessionId;
+
   /// Reconstructs an [Anime] from the first task in this group so the series
   /// detail page can navigate to [AnimeDetailScreen].
   Anime get anime {

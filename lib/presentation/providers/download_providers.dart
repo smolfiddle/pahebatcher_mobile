@@ -47,8 +47,8 @@ final externalPlayerProvider = Provider<ExternalPlayer>((ref) {
 final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
   ref,
 ) async {
-  final config =
-      ref.read(configControllerProvider).valueOrNull ?? const AppConfig();
+  final configAsync = ref.watch(configControllerProvider);
+  final config = configAsync.valueOrNull ?? const AppConfig();
   final support = await getApplicationSupportDirectory();
   final tasksRoot = Directory(p.join(support.path, 'download_tasks'));
   await tasksRoot.create(recursive: true);

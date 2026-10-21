@@ -8,7 +8,13 @@ class WatchlistEntry {
 
   String get titleKey => anime.title.trim().toLowerCase();
 
-  bool matches(Anime other) => titleKey == other.title.trim().toLowerCase();
+  /// Matches by session ID first (exact identity), then by normalized title
+  /// as a fallback for legacy entries. Title-only matching collides for
+  /// same-title series (audit finding).
+  bool matches(Anime other) {
+    if (anime.sessionId == other.sessionId) return true;
+    return titleKey == other.title.trim().toLowerCase();
+  }
 
   Map<String, dynamic> toJson() {
     return {

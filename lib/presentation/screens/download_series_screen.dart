@@ -8,7 +8,8 @@ import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
 
 /// Local-only series detail page for downloads. Shows episodes from the
-/// download tasks without fetching from AnimePahe.
+/// download tasks without fetching from AnimePahe. Watches [downloadsProvider]
+/// so delete/pause/resume actions update the UI immediately.
 class DownloadSeriesScreen extends ConsumerWidget {
   const DownloadSeriesScreen({super.key, required this.group});
 
@@ -17,7 +18,14 @@ class DownloadSeriesScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final episodes = group.tasks.toList()
+    final downloads = ref.watch(downloadsProvider);
+    final tasks = downloads.valueOrNull ?? const <DownloadTask>[];
+    // Re-lookup by animeSessionId so live updates replace the stale snapshot.
+    final current = groupDownloadsBySeries(
+      tasks.where((t) => t.animeSessionId == group.animeSessionId),
+    );
+    final live = current.isNotEmpty ? current.first : group;
+    final episodes = live.tasks.toList()
       ..sort((a, b) {
         final ep = a.episodeNumber.compareTo(b.episodeNumber);
         if (ep != 0) return ep;
@@ -25,11 +33,11 @@ class DownloadSeriesScreen extends ConsumerWidget {
       });
 
     return Scaffold(
-      appBar: AppBar(title: Text(group.title, maxLines: 1)),
+      appBar: AppBar(title: Text(live.title, maxLines: 1)),
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          _Header(group: group),
+          _Header(group: live),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
             child: Text(

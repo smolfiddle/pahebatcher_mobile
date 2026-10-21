@@ -561,7 +561,6 @@ class _ReleaseTile extends ConsumerWidget {
         await proxy.stop();
         return;
       }
-      Navigator.of(context, rootNavigator: true).pop();
       final result = await ref
           .read(externalPlayerProvider)
           .openStream(local.toString());
@@ -576,16 +575,14 @@ class _ReleaseTile extends ConsumerWidget {
         }
       }
     } on AppException catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Stream failed: ${error.message}')),
+      );
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('Stream failed')));
+    } finally {
       if (context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
-        messenger.showSnackBar(
-          SnackBar(content: Text('Stream failed: ${error.message}')),
-        );
-      }
-    } on Exception {
-      if (context.mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
-        messenger.showSnackBar(const SnackBar(content: Text('Stream failed')));
       }
     }
   }
@@ -781,7 +778,7 @@ class _BatchDownloadMenu extends ConsumerWidget {
             final audio =
                 ref.read(configControllerProvider).valueOrNull?.audio ??
                 AudioVariant.sub;
-            _queueMany(context, ref, _onePerEpisode(releases, audio));
+            _loadAllThenQueue(context, ref, releases, audio);
           case _BatchAction.range:
             _showRangeDialog(context, ref, releases);
         }
@@ -817,6 +814,32 @@ class _BatchDownloadMenu extends ConsumerWidget {
             )
             .copyWith(audio: audio),
     ];
+  }
+
+  Future<void> _loadAllThenQueue(
+    BuildContext context,
+    WidgetRef ref,
+    List<AnimeRelease> loaded,
+    AudioVariant audio,
+  ) async {
+    // Load all pages before queuing so batch download doesn't miss episodes
+    // that haven't been fetched yet (audit finding).
+    var all = loaded;
+    final controller = ref.read(
+      animeDetailControllerProvider(anime.sessionId).notifier,
+    );
+    while (true) {
+      final state = ref.read(animeDetailControllerProvider(anime.sessionId));
+      final detail = state.detail;
+      if (detail == null || !detail.hasMorePages) break;
+      await controller.loadMore();
+      final updated = ref.read(animeDetailControllerProvider(anime.sessionId));
+      final newReleases = updated.detail?.releases;
+      if (newReleases == null || newReleases.length == all.length) break;
+      all = newReleases;
+    }
+    if (!context.mounted) return;
+    await _queueMany(context, ref, _onePerEpisode(all, audio));
   }
 
   Future<void> _queueMany(

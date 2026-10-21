@@ -51,10 +51,21 @@ class TaskRegistry {
         if (task != null) tasks.add(task);
       }
       return tasks;
-    } on FormatException {
+    } catch (_) {
+      // Corrupt file: back up before next save erases it (audit finding).
+      await _backupCorrupt();
       return [];
-    } on TypeError {
-      return [];
+    }
+  }
+
+  Future<void> _backupCorrupt() async {
+    try {
+      if (await _file.exists()) {
+        final backup = File('${_file.path}.corrupt');
+        await _file.copy(backup.path);
+      }
+    } catch (_) {
+      // Best-effort backup.
     }
   }
 

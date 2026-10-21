@@ -388,6 +388,8 @@ class DefaultDownloadRepository implements DownloadRepository {
             if (await file.exists()) await file.delete();
           } on FileSystemException {
             // The file may already be gone; forgetting the task still wins.
+          } on UnsupportedError {
+            // Corrupt path; nothing to delete.
           }
         }
       }
@@ -449,14 +451,28 @@ class DefaultDownloadRepository implements DownloadRepository {
         task = task.copyWith(state: TaskState.paused);
       }
       // Never trust a completed persisted state (INV-S11, D-13).
-      if (task.state == TaskState.completed && task.outputPath != null) {
-        final output = task.outputPath!;
-        if (output.scheme != 'content') {
-          final file = File(output.toFilePath());
-          if (!await file.exists() || await file.length() <= 0) {
+      if (task.state == TaskState.completed) {
+        final output = task.outputPath;
+        if (output == null) {
+          task = task.copyWith(
+            state: TaskState.failed,
+            lastError: 'No output recorded',
+            updatedAt: _clock(),
+          );
+        } else if (output.scheme != 'content') {
+          try {
+            final file = File(output.toFilePath());
+            if (!await file.exists() || await file.length() <= 0) {
+              task = task.copyWith(
+                state: TaskState.failed,
+                lastError: 'Downloaded file is missing',
+                updatedAt: _clock(),
+              );
+            }
+          } on UnsupportedError {
             task = task.copyWith(
               state: TaskState.failed,
-              lastError: 'Downloaded file is missing',
+              lastError: 'Invalid output path',
               updatedAt: _clock(),
             );
           }
@@ -483,9 +499,13 @@ class DefaultDownloadRepository implements DownloadRepository {
       if (task.state != TaskState.completed) continue;
       final output = task.outputPath;
       if (output == null) continue;
-      if (output.scheme == 'content') continue; // MediaStore URI, skip
-      final file = File(output.toFilePath());
-      if (await file.exists() && await file.length() > 0) continue;
+      if (output.scheme == 'content') continue;
+      try {
+        final file = File(output.toFilePath());
+        if (await file.exists() && await file.length() > 0) continue;
+      } on UnsupportedError {
+        // Corrupt path; treat as missing below.
+      }
       _tasks[task.taskId] = task.copyWith(
         state: TaskState.failed,
         lastError: 'File deleted outside app',
@@ -526,8 +546,12 @@ class DefaultDownloadRepository implements DownloadRepository {
     }
     await Future.wait(_prefetches.map((run) => run.catchError((Object _) {})));
     _prefetches.clear();
-    for (final store in _stores.values) {
-      await store.deleteTask();
+    // Skip stores for completed tasks with keepTemp (audit finding: dispose
+    // deleted them, losing segment data on cross-restart resume).
+    for (final entry in _stores.entries) {
+      final task = _tasks[entry.key];
+      if (task != null && task.state == TaskState.completed) continue;
+      await entry.value.deleteTask();
     }
     _stores.clear();
     await _registry.drain();
@@ -996,6 +1020,12 @@ class DefaultDownloadRepository implements DownloadRepository {
       return null;
     }
     await temp.rename(target.path);
+    // Write ownership sidecar for collision detection (decision D7).
+    try {
+      await File('${target.path}.owner').writeAsString(task.taskId, flush: true);
+    } on FileSystemException {
+      // Sidecar is best-effort; collision detection degrades gracefully.
+    }
 
     final length = await target.length();
     if (length <= 0) {
