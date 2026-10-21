@@ -87,9 +87,11 @@ class HlsEngine {
     final keyUri = plan.keyUri;
     if (keyUri == null) return data;
 
+    // Fetch the key without the caller's CancelToken (audit N14): a shared
+    // key future must not fail for every sharer when one task is paused.
     final keyFuture = _keyCache.putIfAbsent(
       keyUri.toString(),
-      () => _fetchBytes(keyUri, headers, cancel),
+      () => _fetchBytes(keyUri, headers, null),
     );
     final Uint8List keyBytes;
     try {

@@ -349,6 +349,7 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
       audio: isDub ? AudioVariant.dub : AudioVariant.sub,
       headers: {'User-Agent': userAgent, 'Referer': kwikUri.toString()},
       resolvedAt: _clock(),
+      ttl: const Duration(hours: 1),
       title: release.title,
       fansub: fansub,
     );

@@ -501,6 +501,12 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   Future<void> _returnToSite(InAppWebViewController controller) async {
+    // Wait for in-flight media fetches before navigating away (audit N3).
+    // A site return during media JS execution sends the fetch to the wrong
+    // origin and produces a spurious FETCH_ERROR retry storm.
+    while (_mediaInFlight > 0) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     final current = _currentPageUrl;
     if (current != null && !current.startsWith(kTargetUrl)) {
       try {
@@ -544,7 +550,8 @@ class WebViewFetchTransport implements PaheTransport {
       return response;
     } on TimeoutException catch (error) {
       _pending.remove(id);
-      await _reset();
+      // Scoped teardown (audit N4): only this request fails. A full reset
+      // would abort every in-flight media fetch as a fake user cancel.
       throw DioException(
         requestOptions: RequestOptions(path: uri.toString()),
         error: error,
@@ -586,10 +593,15 @@ class WebViewFetchTransport implements PaheTransport {
     final clearance = await _clearance.current();
     final desiredUserAgent = clearance?.userAgent;
     final controller = _controller;
-    if (controller != null && desiredUserAgent == _activeUserAgent) {
-      return controller;
-    }
     if (controller != null) {
+      // Only reset when a concrete new UA differs from the active one
+      // (audit N5). A null clearance must not tear down a working WebView.
+      if (desiredUserAgent != null && desiredUserAgent == _activeUserAgent) {
+        return controller;
+      }
+      if (desiredUserAgent == null) {
+        return controller;
+      }
       await _reset();
     }
     final init = _initFuture ??= _initialize(desiredUserAgent);

@@ -251,7 +251,10 @@ class PaheHttpClient {
             '${body.length > 200 ? body.substring(0, 200) : body}',
           );
         }
-        if (status == 403) {
+        // Scope challenge handling to site hosts (audit N6). A 403 from a
+        // media CDN means the stream URL expired; it must NOT invalidate the
+        // Cloudflare clearance cookie.
+        if (status == 403 && _isSiteHost(uri.host)) {
           await _clearance.invalidate();
           throw const ChallengeRequiredException();
         }
