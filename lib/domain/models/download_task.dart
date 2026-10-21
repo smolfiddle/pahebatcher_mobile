@@ -168,8 +168,15 @@ class DownloadTask {
   final DateTime updatedAt;
 
   /// Content identity (INV-S7): one task per anime, episode and audio.
-  /// Matches `episodeDownloadKey` in the presentation layer.
-  String get dedupeKey => '$animeSessionId:$episodeNumber:${audio.name}';
+  /// Single source for the key format; presentation uses [buildDedupeKey].
+  String get dedupeKey => buildDedupeKey(animeSessionId, episodeNumber, audio);
+
+  /// Canonical dedupe key format shared by repository and presentation.
+  static String buildDedupeKey(
+    String animeSessionId,
+    int episodeNumber,
+    AudioVariant audio,
+  ) => '$animeSessionId:$episodeNumber:${audio.name}';
 
   double get progress {
     if (totalSegments <= 0) return 0;

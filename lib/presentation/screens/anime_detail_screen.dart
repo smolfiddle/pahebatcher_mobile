@@ -777,12 +777,16 @@ class _BatchDownloadMenu extends ConsumerWidget {
     final numbers = byNumber.keys.toList()..sort();
     return [
       for (final number in numbers)
-        byNumber[number]!
-            .firstWhere(
-              (release) => release.audio == audio,
-              orElse: () => byNumber[number]!.first,
-            )
-            .copyWith(audio: audio),
+        () {
+          final candidates = byNumber[number]!;
+          final match = candidates.firstWhere(
+            (release) => release.audio == audio,
+            orElse: () => candidates.first,
+          );
+          // Only force requested audio when the release actually has it;
+          // otherwise keep the available variant (audit finding).
+          return match.audio == audio ? match.copyWith(audio: audio) : match;
+        }(),
     ];
   }
 

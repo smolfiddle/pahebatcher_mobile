@@ -27,11 +27,12 @@ DownloadSettings settingsFromConfig(AppConfig config) => DownloadSettings(
 );
 
 /// Badge/lookup key for one episode rendition (FR-4.4).
+/// Delegates to [DownloadTask.buildDedupeKey] for a single source of truth.
 String episodeDownloadKey(
   String animeSessionId,
   int episodeNumber,
   AudioVariant audio,
-) => '$animeSessionId:$episodeNumber:${audio.name}';
+) => DownloadTask.buildDedupeKey(animeSessionId, episodeNumber, audio);
 
 final downloadNotificationServiceProvider =
     Provider<DownloadNotificationService>((ref) {
