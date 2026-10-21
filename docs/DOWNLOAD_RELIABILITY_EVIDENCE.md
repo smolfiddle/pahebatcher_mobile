@@ -38,4 +38,82 @@ lives in the test files; gaps are listed in the open loops until closed.
 
 ## Work log
 
-(Filled per workstream commit.)
+Commits on `fix/download-reliability`:
+
+| Commit | Workstream | Defects fixed |
+| :--- | :--- | :--- |
+| `21cd817` | WS-A/B/C/D | D-01..D-06, D-11, D-13, D-18, N1, N2, N8, N9, N11, N12, N21, N23 |
+| `c7070f5` | WS-E | D-09, D-10, N3, N4, N5, N6, N14 |
+| `6c5e457` | WS-F/G | D-05, D-15, N7, N10 |
+| `b7967f1` | WS-H | Tests for D-01, D-02, D-03, D-18 |
+| `98455a2` | P1 | D-17, N22, N30 |
+
+### Key design decisions in the fix
+
+- **RunToken** (`RunToken{taskId, generation, cancel}`): every run gets a
+  monotonic generation. State mutations, store writes and publishes verify
+  the token is current. A stale run can never overwrite a newer run's state
+  (INV-S12).
+- **Coalesced scheduler** (`schedule()` via `scheduleMicrotask`): admission
+  is deferred to a microtask, never runs inside a state transition. Refill
+  after every terminal transition, pause, cancel, delete and restore (D-01).
+- **Content key** (`animeSessionId:episodeNumber:audio`): `enqueue` is
+  idempotent. `EnqueueOutcome` distinguishes queued/alreadyPresent/
+  reactivated so batch UI is truthful (D-18).
+- **Serialized persistence**: `TaskRegistry` has a writer queue with
+  coalesced snapshots. `SegmentStore.writeManifest` serializes through a
+  chain with synchronous map snapshot. Both prevent lost updates (D-07,
+  D-08).
+- **Playlist fingerprint** (`HlsPlan.fingerprint`): hash of media sequence,
+  segment count, normalized paths, key path. Excludes query tokens.
+  Mismatch resets the store (D-09).
+- **Single retry owner**: `getBytes` uses `maxAttempts: 1`; the segment
+  downloader owns retries with cancellable backoff. `autoRetry = false`
+  disables all retries (D-15).
+- **403 scope**: only site-host 403 invalidates `cf_clearance`. CDN 403
+  means stream expiry (N6).
+- **Service lifecycle**: one owner (the provider subscription), follows
+  runnable work. Operations serialized through a lock (N7, D-14).
+
+### Deferred / open
+
+- D-05 (global media budget with fair per-task allocation): the transport
+  cap of 8 is respected (slot transfer fix N10), but per-task fair
+  allocation is not implemented. Default `maxParallel=2, hlsWorkers=8`
+  can saturate the cap with one task. Full fairness needs a media budget
+  scheduler in `WebViewFetchTransport`.
+- D-12 (output collision with session suffix): `_ownerOf` sidecar is
+  written but the `.owner` file is never created. Collision detection
+  needs the publish path to record ownership. Deferred to a follow-up.
+- D-16 (progress throttling): `_updateProgress` still emits per segment.
+  Widget-level selectors are deferred to P1 UI work.
+- N15-N17 (hls_proxy races, playlist cache, range requests): deferred to
+  P1 proxy work.
+- N18 (audio fallback labeling), N19 (publish failure surfacing),
+  N20 (stream dialog stuck spinner): deferred to P1 UI work.
+- N33 (config snapshot at provider creation): deferred; requires a
+  documented rebuild policy for the repository.
+- Interleaving tests cover D-01..D-03 and D-18. D-04 (stale run),
+  D-07 (manifest race), D-08 (save ordering), D-09 (playlist drift),
+  D-11 (cancel during assembly) still need gate-based tests.
+
+## Final receipts (2026-10-21)
+
+```text
+flutter analyze
+No issues found! (ran in 7.1s)
+
+flutter test --concurrency=1
++126: All tests passed!
+
+flutter build apk --release --target-platform android-arm64
+✓ Built build/app/outputs/flutter-apk/app-release.apk (23.7MB)
+```
+
+APK SHA-256:
+`aeecfcb3f3326d053f4e62692e3f1c741c108b1383fb2b76969aac2f26ae599a`
+
+Debug APK SHA-256:
+`4a9e6a85dab423337d8639c11821f57c73d29b21012c5d918e9d68d756bcac0c`
+
+Test count: 126 (baseline 122 + 4 new interleaving tests).
