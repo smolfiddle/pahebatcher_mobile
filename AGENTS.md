@@ -6,13 +6,13 @@ ask; spec amendments are deliberate and attributed, never silent.
 
 Current stage: Phase 3.5 implemented and device-tested on a physical TECNO KL6
 (Android 14). P3.5 was added by the developer after app testing: manual
-watchlist add/remove and Downloads grouped by series. Phase 3 acceptance is
-still pending and T-10 (30-minute foreground-service soak) is not met yet.
-Evidence: `docs/P0_EVIDENCE.md` through `docs/P3_5_EVIDENCE.md`. Do not start
-Phase 4 (playback) feature work beyond the approved external-player chooser
-until P3 is accepted. P3.5 does not include P5 watchlist reconciliation. Spec
-8.2 and 8.6 carry approved transport/referer amendments; 8.4 carries the
-external-player amendment (all dated 2026-10-20).
+watchlist add/remove and Downloads grouped by series. Phase 3 is
+developer-verified and accepted for this build; the separate human acceptance
+gate is amended to the developer's device runs and evidence docs. T-10
+(30-minute foreground-service soak) is waived. Evidence:
+`docs/P0_EVIDENCE.md` through `docs/P3_5_EVIDENCE.md`. P3.5 does not include P5
+watchlist reconciliation. Spec 8.2 and 8.6 carry approved transport/referer
+amendments; 8.4 carries the external-player amendment (all dated 2026-10-20).
 
 ## Non-negotiables
 

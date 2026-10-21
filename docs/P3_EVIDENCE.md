@@ -3,7 +3,9 @@
 Date: 2026-10-20
 Spec: `spec_flutter_pahebatcher.md` (PBM-SPEC-001, v1.0, amended — see below)
 Stage: P3 download engine, foreground service, downloads UI.
-Exit criteria: T-1, T-2, T-10 pass.
+Exit criteria: T-1, T-2 pass; T-10 waived by the developer on 2026-10-21.
+Acceptance: developer-verified on 2026-10-21 from these device runs and
+evidence docs; the separate human acceptance gate is amended to this record.
 
 ## What was built
 
@@ -90,9 +92,18 @@ NotificationChannel{mId='pahebatcher_downloads', mName=Downloads, ... mImportanc
 | :--- | :--- | :--- |
 | T-1 kill mid-download, resume only missing segments | Met (unit) | `download_repository_test.dart`: “resume downloads only missing or corrupt segments” |
 | T-2 corrupt segment, checksum mismatch, re-download | Met (unit) | Same suite: manifest reconciliation re-queues corrupt segments |
-| T-10 foreground service survives 30-min backgrounding | **Not met** | Attempt ended early: the test episode finished before the 30-minute pause window, so no survival receipt exists |
+| T-10 foreground service survives 30-min backgrounding | **Waived** | Developer waiver 2026-10-21; no 30-minute soak run. See waiver note below |
 | Analyzer and tests green | Met | receipts above |
 | End-to-end download, library file, player chooser | Met | screenshots and file receipt above |
+
+**T-10 waiver (2026-10-21, developer).** T-10 is waived for this build. The
+AI-assisted test cycle already rebuilt, installed, and exercised the
+foreground-service lifecycle repeatedly on the TECNO KL6: service start and
+stop, the foreground notification and service record, and the stream
+keep-alive path. The developer judges that one additional passive 30-minute
+soak adds little confidence for this personal build. OEM background kills
+remain outside the app's control, so the residual risk is accepted and
+documented rather than treated as proven.
 
 ## Addendum (2026-10-20): public Downloads and dark branding
 
@@ -169,11 +180,10 @@ APK SHA-256:
 
 ## Open loops
 
-- T-10 pending: run a 30-minute backgrounding soak with an active or paused
-  task and record the service state and notification at the end.
-- The foreground service record was observed during the short run
-  (`isForeground=true foregroundId=7421 types=00000002`); 30-minute survival
-  remains unproven (T-10).
+- T-10 was waived on 2026-10-21; no 30-minute soak was run. The service record
+  was observed during the short run
+  (`isForeground=true foregroundId=7421 types=00000002`), and the residual OEM
+  background-kill risk is accepted.
 - Only “Saga of Tanya the Evil” was exercised end-to-end for dual-audio.
 - Downloads tiles can show the poster placeholder while the poster loads or
   when a persisted task predates `posterUrl`.
@@ -212,7 +222,7 @@ APK SHA-256:
 
 Open loop: Android 14+ and OEM background limits can still kill the app
 activity. The proxy and its WebView fetches live in the app process, so the
-`mediaPlayback` service reduces but does not eliminate that risk. T-10 remains
-open.
+`mediaPlayback` service reduces but does not eliminate that risk. T-10 was later
+waived by the developer on 2026-10-21; the residual risk is accepted.
 
 P3.5 work after this phase is recorded in `docs/P3_5_EVIDENCE.md`.

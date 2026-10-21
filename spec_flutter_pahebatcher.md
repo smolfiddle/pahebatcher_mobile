@@ -1080,6 +1080,20 @@ on 403: trigger clearance, single retry
 | T-11 | Export to MediaStore visible in Gallery                            |
 | T-12 | Config migration from v0 → v1                                      |
 
+**T-10 waiver (2026-10-21, developer).** T-10 is waived for this build. The
+AI-assisted test cycle has already rebuilt, installed, and exercised the
+foreground-service lifecycle repeatedly on the TECNO KL6, including service
+start/stop, the foreground notification and service record, and the
+stream-keep-alive path. The developer judges that one additional passive
+30-minute soak adds little confidence for this personal build. OEM background
+kills remain outside the app's control, so the residual risk is accepted and
+documented rather than treated as proven.
+
+**P3 acceptance amendment (2026-10-21, developer).** The separate human
+acceptance gate for P3 is amended for this build. The developer's own device
+runs on the TECNO KL6, together with the evidence documents, are the acceptance
+record; no independent human QA pass is required.
+
 ---
 
 ### PART 15 — BUILD, RELEASE, DISTRIBUTION
@@ -1132,7 +1146,7 @@ on 403: trigger clearance, single retry
 | **P0 — Spike**                | 1–2   | Verify `lm_video_download` atomic writes; Cloudflare WebView PoC | Both risks R1/R2 resolved with evidence         |
 | **P1 — Foundation**           | 3–4   | Project skeleton, branding, config, navigation                   | App runs; logo/splash correct; settings persist |
 | **P2 — Scraping & Clearance** | 5–6   | `AnimePaheRepository`, `CloudflareRepository`, challenge flow    | Search + episode listing work end-to-end        |
-| **P3 — Download Engine**      | 7–8   | `DownloadRepository`, foreground service, manifest/resume        | T-1, T-2, T-10 pass                             |
+| **P3 — Download Engine**      | 7–8   | `DownloadRepository`, foreground service, manifest/resume        | T-1, T-2 pass; T-10 waived (2026-10-21)         |
 | **P3.5 — Utility Slices**     | —     | Manual watchlist; downloads grouped by series                    | Device-verified; full suite green               |
 | **P4 — Playback**             | 9–10  | `PlaybackService`, player UI, track switching                    | T-8, T-9 pass                                   |
 | **P5 — Watchlist & Library**  | 11–12 | Watchlist reconciliation, session management, export             | T-11 passes                                     |

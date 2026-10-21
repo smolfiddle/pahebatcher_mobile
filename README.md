@@ -7,9 +7,10 @@ changing code.
 ## Status
 
 Phase 3.5 implemented and device-tested on a physical TECNO KL6 (Android 14,
-arm64). P3.5 was added by the developer after app testing. P3 exit criteria are
-met except T-10 (foreground-service survival soak), which remains open; human
-acceptance is pending.
+arm64). P3.5 was added by the developer after app testing. P3 is
+developer-verified and accepted for this build: T-10 (foreground-service
+survival soak) is waived, and the separate human acceptance gate is amended to
+the developer's device runs and evidence docs.
 
 - P0/R1: `lm_video_download` audit. The package does not expose per-segment
   hooks and does not perform atomic segment writes. An app-owned segment store
@@ -62,9 +63,9 @@ flutter run -d <device-id>
 
 ## Open loops
 
-- T-10 is open: foreground-service survival across 30 minutes of backgrounding
-  has not been recorded. The notification channel exists on device, but the
-  service record was not observed during the short attempt.
+- T-10 was waived on 2026-10-21: foreground-service survival across 30 minutes
+  of backgrounding was not recorded as a soak. The service record was observed
+  during shorter runs, and the residual OEM background-kill risk is accepted.
 - Only “Saga of Tanya the Evil” has been exercised end-to-end; other series and
   dual-audio pages are unverified on device.
 - Downloads tiles can briefly show the poster placeholder while the poster

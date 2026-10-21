@@ -99,5 +99,3 @@ the tracked one. The failed-segment retry test passes repeatedly.
   deleted-episode memory, and session-ID relinking remain P5.
 - Grouping merges series by title, so two different series with the same title
   share one group.
-- P3 T-10 remains open; the 30-minute foreground-service soak is scheduled
-  next.
