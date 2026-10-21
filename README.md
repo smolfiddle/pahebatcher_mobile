@@ -288,8 +288,10 @@ Device testing evidence (TECNO KL6, Android 14) lives in [`docs/evidence/`](docs
 
 ## License
 
-Personal use only. PaheBatcher hosts no content and provides no accounts.
-Users are responsible for complying with applicable laws and terms.
+[MIT](LICENSE) © 2026 PaheBatcher Mobile
+
+PaheBatcher hosts no content and provides no accounts. Users are
+responsible for complying with applicable laws and terms.
 
 ---
 

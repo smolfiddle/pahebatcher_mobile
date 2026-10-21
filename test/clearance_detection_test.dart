@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:pahebatcher/poc/clearance_poc_screen.dart';
+import 'package:pahebatcher/data/http/challenge_detection.dart';
 
 void main() {
   test('detects challenge markers in URL', () {

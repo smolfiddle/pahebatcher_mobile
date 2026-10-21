@@ -1,11 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/clearance_store.dart';
 import '../../domain/models/app_config.dart';
-import '../../poc/clearance_poc_screen.dart';
 import '../providers/config_providers.dart';
 import '../providers/network_providers.dart';
 import '../widgets/app_logo.dart';
@@ -189,18 +187,6 @@ class _SettingsBody extends ConsumerWidget {
           subtitle: const Text('Copy the redacted current config'),
           onTap: () => _copyConfig(context),
         ),
-        if (kDebugMode)
-          ListTile(
-            key: const ValueKey('settings-poc-tile'),
-            leading: const Icon(Icons.bug_report_outlined),
-            title: const Text('Cloudflare clearance PoC'),
-            subtitle: const Text('Debug only P0 spike screen'),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (context) => const ClearancePocScreen(),
-              ),
-            ),
-          ),
         const _SectionHeader('About'),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
