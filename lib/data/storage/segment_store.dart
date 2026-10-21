@@ -279,6 +279,7 @@ class SegmentStore {
   /// Drops all segment files and the manifest so a drifted playlist can start
   /// clean (INV-S10, defect D-09). Keeps the store usable.
   Future<void> reset() async {
+    await Future.wait(List<Future<void>>.of(_inFlight));
     await _manifestChain;
     if (await taskDirectory.exists()) {
       await taskDirectory.delete(recursive: true);

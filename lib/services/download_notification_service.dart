@@ -121,7 +121,10 @@ class DownloadNotificationService {
         _pendingTimer = null;
         _pendingText = null;
         if (pending != null && pending != _lastText) {
-          unawaited(_push(pending, force: true));
+          // Re-enter the operation lock so debounce cannot race stop().
+          unawaited(_synchronized(() async {
+            await _push(pending, force: true);
+          }));
         }
       });
       return;
@@ -140,14 +143,14 @@ class DownloadNotificationService {
 
   /// Aggregate progress line shared by the notification and the UI header.
   static String describe(List<DownloadTask> tasks) {
-    final active = tasks.where((task) => !task.isTerminal).toList();
-    if (active.isEmpty) return 'Idle';
-    final downloading = active
+    final runnable = tasks.where((task) => task.isRunnable).toList();
+    if (runnable.isEmpty) return 'Idle';
+    final downloading = runnable
         .where((task) => task.state == TaskState.downloading)
         .length;
-    final queued = active.length - downloading;
-    final total = active.fold<int>(0, (sum, task) => sum + task.totalSegments);
-    final done = active.fold<int>(
+    final queued = runnable.length - downloading;
+    final total = runnable.fold<int>(0, (sum, task) => sum + task.totalSegments);
+    final done = runnable.fold<int>(
       0,
       (sum, task) => sum + task.completedSegments,
     );

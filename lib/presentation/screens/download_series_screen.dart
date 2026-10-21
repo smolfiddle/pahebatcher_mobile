@@ -6,6 +6,7 @@ import '../../domain/models/download_series_group.dart';
 import '../../domain/models/download_task.dart';
 import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/task_helpers.dart';
 
 /// Local-only series detail page for downloads. Shows episodes from the
 /// download tasks without fetching from AnimePahe. Watches [downloadsProvider]
@@ -122,7 +123,7 @@ class _EpisodeTile extends ConsumerWidget {
         ? task.completedSegments / task.totalSegments
         : null;
     final subtitle = [
-      _stateLabel(task.state),
+      taskStateLabel(task.state),
       task.qualityLabel,
       if (task.totalSegments > 0)
         '${task.completedSegments}/${task.totalSegments} segments',
@@ -136,7 +137,7 @@ class _EpisodeTile extends ConsumerWidget {
       key: ValueKey('download-episode-${task.taskId}'),
       onTap: playablePath == null
           ? null
-          : () => _play(context, ref, playablePath),
+          : () => playDownloadedFile(context, ref, playablePath),
       leading: CircleAvatar(
         radius: 18,
         backgroundColor: theme.colorScheme.primaryContainer,
@@ -230,36 +231,5 @@ class _EpisodeTile extends ConsumerWidget {
   ) async {
     final repository = await ref.read(downloadRepositoryProvider.future);
     await action(repository);
-  }
-
-  Future<void> _play(BuildContext context, WidgetRef ref, String path) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await ref.read(externalPlayerProvider).openFile(path);
-    if (!result.ok && context.mounted) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Player: ${result.message ?? 'unavailable'}')),
-      );
-    }
-  }
-
-  static String _stateLabel(TaskState state) {
-    switch (state) {
-      case TaskState.queued:
-        return 'Queued';
-      case TaskState.resolving:
-        return 'Resolving stream';
-      case TaskState.downloading:
-        return 'Downloading';
-      case TaskState.assembling:
-        return 'Assembling';
-      case TaskState.completed:
-        return 'Completed';
-      case TaskState.paused:
-        return 'Paused';
-      case TaskState.failed:
-        return 'Failed';
-      case TaskState.cancelled:
-        return 'Cancelled';
-    }
   }
 }

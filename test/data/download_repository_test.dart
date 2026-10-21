@@ -647,16 +647,13 @@ void main() {
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.downloading)
         .timeout(const Duration(seconds: 10));
-
     await repo.pause(task.taskId);
     await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.paused)
         .timeout(const Duration(seconds: 10));
-
     hold.complete();
     await repo.resume(task.taskId);
-
     final done = await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.completed)

@@ -106,7 +106,7 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
       final merged = initial || state.detail == null
           ? next
           : state.detail!.appendPage(next);
-      state = AnimeDetailState(detail: merged, ascending: state.ascending);
+      state = state.copyWith(detail: merged, clearError: true);
       if (initial && merged.releases.isNotEmpty) {
         await _probeAvailability(merged.releases.first, token);
       }

@@ -223,17 +223,23 @@ class DefaultDownloadRepository implements DownloadRepository {
 
   @override
   Stream<DownloadTask> watchTask(String taskId) {
-    final controller = StreamController<DownloadTask>();
-    _controller.stream.listen((_) {
-      final task = _tasks[taskId];
-      if (task != null && !controller.isClosed) {
-        controller.add(task);
-      }
-    });
-    final current = _tasks[taskId];
-    if (current != null && !controller.isClosed) {
-      controller.add(current);
-    }
+    final controller = StreamController<DownloadTask>.broadcast();
+    controller.onListen = () {
+      _controller.stream.listen((_) {
+        final task = _tasks[taskId];
+        if (task != null && !controller.isClosed) {
+          controller.add(task);
+        }
+      });
+      // Defer initial state: sync add during onListen delivers before the
+      // subscriber is registered and the event is lost.
+      scheduleMicrotask(() {
+        final current = _tasks[taskId];
+        if (current != null && !controller.isClosed) {
+          controller.add(current);
+        }
+      });
+    };
     return controller.stream;
   }
 
@@ -346,7 +352,10 @@ class DefaultDownloadRepository implements DownloadRepository {
       taskId,
       () => _Runtime(settings: _settings()),
     );
-    if (runtime.running && task.state != TaskState.failed) return;
+    // A live run owns the task; flipping its state mid-flight corrupts it.
+    // But resume must still proceed — the scheduler waits for the old run
+    // to exit before admitting a new one (handoff 5.4).
+    if (runtime.running && task.state == TaskState.queued) return;
     runtime.paused = false;
     runtime.cancelled = false;
     runtime.resolved = null;
@@ -641,7 +650,8 @@ class DefaultDownloadRepository implements DownloadRepository {
 
   bool _isCurrent(RunToken token) {
     final runtime = _runtime[token.taskId];
-    return runtime != null && runtime.generation == token.generation;
+    final result = runtime != null && runtime.generation == token.generation;
+    return result;
   }
 
   bool _isStopped(RunToken token) {
@@ -1112,7 +1122,6 @@ class DefaultDownloadRepository implements DownloadRepository {
     );
     _tasks[token.taskId] = next;
     await _persist();
-    if (!_isCurrent(token)) return;
     _emit();
   }
 
@@ -1183,10 +1192,12 @@ extension HlsPlanFingerprint on HlsPlan {
       ..write('|')
       ..write(segmentCount)
       ..write('|')
+      ..write(keyUri?.host ?? '')
       ..write(keyUri?.path ?? '')
       ..write('|');
     for (final segment in segments) {
       buffer
+        ..write(segment.host)
         ..write(segment.path)
         ..write(',');
     }

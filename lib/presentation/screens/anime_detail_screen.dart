@@ -15,6 +15,7 @@ import '../providers/stream_providers.dart';
 import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
 import '../widgets/error_view.dart';
+import '../widgets/task_helpers.dart';
 
 class AnimeDetailScreen extends ConsumerStatefulWidget {
   const AnimeDetailScreen({super.key, required this.anime});
@@ -375,7 +376,7 @@ class _ReleaseTile extends ConsumerWidget {
         : null;
     final subtitle = [
       if (release.fansub != null && release.fansub!.isNotEmpty) release.fansub!,
-      if (task != null) _stateLabel(task.state),
+      if (task != null) taskStateLabel(task.state),
     ].join(' \u00b7 ');
 
     return ListTile(
@@ -405,37 +406,6 @@ class _ReleaseTile extends ConsumerWidget {
       subtitle: Text(subtitle),
       trailing: _DownloadAction(anime: anime, release: release, task: task),
     );
-  }
-
-  static String _stateLabel(TaskState state) {
-    switch (state) {
-      case TaskState.queued:
-        return 'Queued';
-      case TaskState.resolving:
-        return 'Resolving';
-      case TaskState.downloading:
-        return 'Downloading';
-      case TaskState.assembling:
-        return 'Assembling';
-      case TaskState.completed:
-        return 'Downloaded';
-      case TaskState.paused:
-        return 'Paused';
-      case TaskState.failed:
-        return 'Failed';
-      case TaskState.cancelled:
-        return 'Cancelled';
-    }
-  }
-
-  Future<void> _play(BuildContext context, WidgetRef ref, String path) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await ref.read(externalPlayerProvider).openFile(path);
-    if (!result.ok && context.mounted) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Player: ${result.message ?? 'unavailable'}')),
-      );
-    }
   }
 
   Future<void> _showEpisodeActions(
@@ -502,7 +472,7 @@ class _ReleaseTile extends ConsumerWidget {
     switch (action) {
       case _EpisodeAction.play:
         if (playablePath != null) {
-          await _play(context, ref, playablePath);
+          await playDownloadedFile(context, ref, playablePath);
         }
       case _EpisodeAction.stream:
         await _stream(context, ref);
