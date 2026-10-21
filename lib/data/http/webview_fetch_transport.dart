@@ -162,14 +162,19 @@ class WebViewFetchTransport implements PaheTransport {
       final waiter = Completer<void>();
       _mediaWaiters.add(waiter);
       await waiter.future;
+      // Slot transferred from the previous occupant (audit N10); do not
+      // increment again or a new arrival can steal the freed slot.
+    } else {
+      _mediaInFlight++;
     }
-    _mediaInFlight++;
     try {
       return await action();
     } finally {
-      _mediaInFlight--;
       if (_mediaWaiters.isNotEmpty) {
         _mediaWaiters.removeAt(0).complete();
+        // Slot ownership transfers to the woken waiter.
+      } else {
+        _mediaInFlight--;
       }
     }
   }

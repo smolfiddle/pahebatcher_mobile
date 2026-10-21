@@ -201,6 +201,9 @@ class PaheHttpClient {
       referer: referer,
       responseType: ResponseType.bytes,
       extraHeaders: extraHeaders,
+      // Single retry owner (decision D5, D-15): the segment downloader
+      // owns retries; media byte requests use one attempt at the HTTP layer.
+      maxAttempts: 1,
     );
   }
 
@@ -212,9 +215,11 @@ class PaheHttpClient {
     String? referer,
     ResponseType responseType = ResponseType.plain,
     Map<String, String> extraHeaders = const {},
+    int? maxAttempts,
   }) async {
+    final attempts = maxAttempts ?? retry.attempts;
     Object? lastError;
-    for (var attempt = 1; attempt <= retry.attempts; attempt++) {
+    for (var attempt = 1; attempt <= attempts; attempt++) {
       try {
         final headers = await _headers(attachClearance: attachClearance);
         if (userAgent != null) headers['User-Agent'] = userAgent;

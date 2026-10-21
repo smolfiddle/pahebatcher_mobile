@@ -37,6 +37,14 @@ class DownloadNotificationService {
   DateTime? _lastUpdate;
   String? _lastText;
 
+  Future<void> _opLock = Future<void>.value();
+
+  Future<T> _synchronized<T>(Future<T> Function() action) {
+    final result = _opLock.then((_) => action());
+    _opLock = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   static void init() {
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
@@ -61,35 +69,41 @@ class DownloadNotificationService {
   }
 
   /// Starts the service when needed and refreshes the notification text.
-  Future<void> ensureRunning(String text) async {
-    if (await FlutterForegroundTask.isRunningService) {
-      await _push(text, force: false);
-      return;
-    }
-    if (await FlutterForegroundTask.checkNotificationPermission() !=
-        NotificationPermission.granted) {
-      await FlutterForegroundTask.requestNotificationPermission();
-    }
-    final result = await FlutterForegroundTask.startService(
-      serviceTypes: const [ForegroundServiceTypes.dataSync],
-      notificationTitle: 'PaheBatcher downloads',
-      notificationText: text,
-      callback: downloadServiceStartCallback,
-    );
-    if (result is ServiceRequestFailure) {
-      _lastUpdate = null;
-      return;
-    }
-    _lastUpdate = _clock();
-    _lastText = text;
+  /// Serialized through [_synchronized] (audit N7) to prevent interleaved
+  /// start/stop races from unawaited listener calls.
+  Future<void> ensureRunning(String text) {
+    return _synchronized(() async {
+      if (await FlutterForegroundTask.isRunningService) {
+        await _push(text, force: false);
+        return;
+      }
+      if (await FlutterForegroundTask.checkNotificationPermission() !=
+          NotificationPermission.granted) {
+        await FlutterForegroundTask.requestNotificationPermission();
+      }
+      final result = await FlutterForegroundTask.startService(
+        serviceTypes: const [ForegroundServiceTypes.dataSync],
+        notificationTitle: 'PaheBatcher downloads',
+        notificationText: text,
+        callback: downloadServiceStartCallback,
+      );
+      if (result is ServiceRequestFailure) {
+        _lastUpdate = null;
+        return;
+      }
+      _lastUpdate = _clock();
+      _lastText = text;
+    });
   }
 
-  Future<void> stop() async {
-    if (await FlutterForegroundTask.isRunningService) {
-      await FlutterForegroundTask.stopService();
-    }
-    _lastUpdate = null;
-    _lastText = null;
+  Future<void> stop() {
+    return _synchronized(() async {
+      if (await FlutterForegroundTask.isRunningService) {
+        await FlutterForegroundTask.stopService();
+      }
+      _lastUpdate = null;
+      _lastText = null;
+    });
   }
 
   Future<void> _push(String text, {required bool force}) async {
