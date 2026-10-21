@@ -37,17 +37,72 @@ class WatchlistScreen extends ConsumerWidget {
                 onRemove: () => ref
                     .read(watchlistControllerProvider.notifier)
                     .toggle(entries[index].anime),
+                onRelink: () => _relink(context, ref, entries[index]),
               ),
             ),
     );
   }
+
+  Future<void> _relink(
+    BuildContext context,
+    WidgetRef ref,
+    WatchlistEntry entry,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final controller = ref.read(watchlistControllerProvider.notifier);
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(
+            children: [
+              SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: 16),
+              Text('Searching for new session\u2026'),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final result = await controller.relink(entry.anime);
+
+    if (context.mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+
+    final message = switch (result.status) {
+      RelinkStatus.relinked =>
+        'Relinked to ${result.newSessionId}',
+      RelinkStatus.notFound =>
+        'No matching series found for "${entry.anime.title}"',
+      RelinkStatus.ambiguous =>
+        'Multiple matches found; cannot auto-relink',
+      RelinkStatus.unknownTitle =>
+        'Title unknown; cannot search',
+    };
+
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
 }
 
 class _WatchlistTile extends StatelessWidget {
-  const _WatchlistTile({required this.entry, required this.onRemove});
+  const _WatchlistTile({
+    required this.entry,
+    required this.onRemove,
+    required this.onRelink,
+  });
 
   final WatchlistEntry entry;
   final Future<bool> Function() onRemove;
+  final VoidCallback onRelink;
 
   @override
   Widget build(BuildContext context) {
@@ -75,20 +130,31 @@ class _WatchlistTile extends StatelessWidget {
       ),
       title: Text(anime.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: meta.isEmpty ? null : Text(meta),
-      trailing: IconButton(
-        key: ValueKey('watchlist-remove-${anime.sessionId}'),
-        tooltip: 'Remove from Watchlist',
-        icon: const Icon(Icons.bookmark_remove_outlined),
-        onPressed: () async {
-          final messenger = ScaffoldMessenger.of(context);
-          try {
-            await onRemove();
-          } on Object catch (error) {
-            messenger.showSnackBar(
-              SnackBar(content: Text('Watchlist failed: $error')),
-            );
-          }
-        },
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            key: ValueKey('watchlist-relink-${anime.sessionId}'),
+            tooltip: 'Find new session',
+            icon: const Icon(Icons.link),
+            onPressed: onRelink,
+          ),
+          IconButton(
+            key: ValueKey('watchlist-remove-${anime.sessionId}'),
+            tooltip: 'Remove from Watchlist',
+            icon: const Icon(Icons.bookmark_remove_outlined),
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              try {
+                await onRemove();
+              } on Object catch (error) {
+                messenger.showSnackBar(
+                  SnackBar(content: Text('Watchlist failed: $error')),
+                );
+              }
+            },
+          ),
+        ],
       ),
     );
   }
