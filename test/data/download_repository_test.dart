@@ -204,6 +204,8 @@ void main() {
     required Uri m3u8Url,
     bool autoRetry = true,
     int hlsWorkers = 2,
+    int maxParallel = 1,
+    int resolveAhead = 1,
     bool keepTemp = false,
     PublishFile? publish,
     Future<Uint8List?> Function(String url)? posterBytes,
@@ -216,9 +218,9 @@ void main() {
       libraryRoot: libraryRoot,
       settings: () => DownloadSettings(
         qualityLabel: '1080p',
-        maxParallel: 1,
+        maxParallel: maxParallel,
         hlsWorkers: hlsWorkers,
-        resolveAhead: 1,
+        resolveAhead: resolveAhead,
         autoRetry: autoRetry,
         keepTemp: keepTemp,
       ),
@@ -236,12 +238,12 @@ void main() {
     posterUrl: 'https://i.animepahe.pw/posters/naruto.jpg',
   );
 
-  AnimeRelease release() => AnimeRelease(
-    number: 1,
-    sessionId: 'ep-1',
+  AnimeRelease release({int number = 1, String? sessionId}) => AnimeRelease(
+    number: number,
+    sessionId: sessionId ?? 'ep-$number',
     animeSessionId: 'anime-1',
     audio: AudioVariant.sub,
-    playUrl: Uri.parse('https://animepahe.pw/play/anime-1/ep-1'),
+    playUrl: Uri.parse('https://animepahe.pw/play/anime-1/ep-$number'),
   );
 
   test('enqueue downloads, assembles and cleans up', () async {
@@ -572,6 +574,116 @@ void main() {
     await repo.restore();
 
     expect(repo.tasks.single.state, TaskState.paused);
+    await repo.dispose();
+  });
+
+  test('D-01: queue refills after completion with maxParallel=2', () async {
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      maxParallel: 2,
+    );
+
+    final tasks = <String>[];
+    for (var i = 1; i <= 4; i++) {
+      final outcome = await repo.enqueue(anime(), release(number: i));
+      tasks.add(outcome.task.taskId);
+    }
+
+    for (final taskId in tasks) {
+      await repo
+          .watchTask(taskId)
+          .firstWhere((t) => t.state == TaskState.completed)
+          .timeout(const Duration(seconds: 10));
+    }
+
+    expect(repo.tasks, hasLength(4));
+    expect(
+      repo.tasks.every((t) => t.state == TaskState.completed),
+      isTrue,
+    );
+    await repo.dispose();
+  });
+
+  test('D-02: enqueue is idempotent per content key', () async {
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final first = await repo.enqueue(anime(), release());
+    expect(first.status, EnqueueStatus.queued);
+
+    final second = await repo.enqueue(anime(), release());
+    expect(second.status, EnqueueStatus.alreadyPresent);
+    expect(second.task.taskId, first.task.taskId);
+    expect(repo.tasks, hasLength(1));
+
+    await repo
+        .watchTask(first.task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    final third = await repo.enqueue(anime(), release());
+    expect(third.status, EnqueueStatus.alreadyPresent);
+    expect(third.message, contains('already downloaded'));
+    expect(repo.tasks, hasLength(1));
+
+    await repo.dispose();
+  });
+
+  test('D-03: pause and resume completes without duplicate task', () async {
+    final hold = Completer<void>();
+    final client = await clientFor(2, holdSegments: hold);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.downloading)
+        .timeout(const Duration(seconds: 10));
+
+    await repo.pause(task.taskId);
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.paused)
+        .timeout(const Duration(seconds: 10));
+
+    hold.complete();
+    await repo.resume(task.taskId);
+
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    expect(done.state, TaskState.completed);
+    expect(repo.tasks, hasLength(1));
+    await repo.dispose();
+  });
+
+  test('D-18: enqueue outcome distinguishes queued from present', () async {
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final a = await repo.enqueue(anime(), release(number: 1));
+    expect(a.status, EnqueueStatus.queued);
+
+    final b = await repo.enqueue(anime(), release(number: 2));
+    expect(b.status, EnqueueStatus.queued);
+
+    final dup = await repo.enqueue(anime(), release(number: 1));
+    expect(dup.status, EnqueueStatus.alreadyPresent);
+    expect(dup.task.taskId, a.task.taskId);
+
     await repo.dispose();
   });
 }
