@@ -5,7 +5,7 @@ import '../../domain/models/download_series_group.dart';
 import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
 import '../widgets/empty_state.dart';
-import 'anime_detail_screen.dart';
+import 'download_series_screen.dart';
 
 class DownloadsScreen extends ConsumerStatefulWidget {
   const DownloadsScreen({super.key});
@@ -135,7 +135,7 @@ class _SeriesRow extends StatelessWidget {
       key: ValueKey('download-group-${group.key}'),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (context) => AnimeDetailScreen(anime: group.anime),
+          builder: (context) => DownloadSeriesScreen(group: group),
         ),
       ),
       leading: ClipRRect(
