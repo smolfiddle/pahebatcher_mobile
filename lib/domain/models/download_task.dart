@@ -22,9 +22,11 @@ class SegmentRecord {
     required this.state,
   });
 
-  factory SegmentRecord.fromJson(Map<String, dynamic> json) {
+  static SegmentRecord? tryParse(Map<String, dynamic> json) {
+    final rawIndex = json['index'];
+    if (rawIndex is! int) return null;
     return SegmentRecord(
-      index: json['index'] as int,
+      index: rawIndex,
       bytes: (json['bytes'] as num?)?.toInt() ?? 0,
       sha256: json['sha256'] as String? ?? '',
       state: SegmentState.values.firstWhere(
@@ -75,17 +77,38 @@ class DownloadTask {
     this.failedSegments = 0,
     this.outputPath,
     this.lastError,
+    this.queueSequence,
+    this.playlistHash,
+    this.runGeneration = 0,
   });
 
-  factory DownloadTask.fromJson(Map<String, dynamic> json) {
+  /// Parses one persisted task. Returns null only when the identity fields
+  /// are unusable; every other field falls back to a safe default so one
+  /// malformed row can never take down the whole registry (audit N1).
+  static DownloadTask? tryParse(Map<String, dynamic> json) {
+    final taskId = json['taskId'];
+    if (taskId is! String || taskId.isEmpty) return null;
+    final rawCreatedAt = json['createdAt'];
+    final rawUpdatedAt = json['updatedAt'];
+    final createdAt = rawCreatedAt is String
+        ? DateTime.tryParse(rawCreatedAt)
+        : null;
+    if (createdAt == null) return null;
+    final updatedAt = rawUpdatedAt is String
+        ? DateTime.tryParse(rawUpdatedAt)
+        : null;
     return DownloadTask(
-      taskId: json['taskId'] as String,
+      taskId: taskId,
       animeSessionId: json['animeSessionId'] as String? ?? '',
       animeTitle: json['animeTitle'] as String? ?? '',
-      posterUrl: json['posterUrl'] as String?,
+      posterUrl: json['posterUrl'] is String
+          ? json['posterUrl'] as String
+          : null,
       episodeNumber: (json['episodeNumber'] as num?)?.toInt() ?? 0,
       episodeSessionId: json['episodeSessionId'] as String? ?? '',
-      playUrl: Uri.parse(json['playUrl'] as String? ?? 'https://animepahe.pw/'),
+      playUrl:
+          Uri.tryParse(json['playUrl'] as String? ?? '') ??
+          Uri.parse('https://animepahe.pw/'),
       audio: AudioVariant.values.firstWhere(
         (value) => value.name == json['audio'],
         orElse: () => AudioVariant.sub,
@@ -98,12 +121,19 @@ class DownloadTask {
       totalSegments: (json['totalSegments'] as num?)?.toInt() ?? 0,
       completedSegments: (json['completedSegments'] as num?)?.toInt() ?? 0,
       failedSegments: (json['failedSegments'] as num?)?.toInt() ?? 0,
-      outputPath: json['outputPath'] == null
-          ? null
-          : Uri.parse(json['outputPath'] as String),
-      lastError: json['lastError'] as String?,
-      createdAt: DateTime.parse(json['createdAt'] as String),
-      updatedAt: DateTime.parse(json['updatedAt'] as String),
+      outputPath: json['outputPath'] is String
+          ? Uri.tryParse(json['outputPath'] as String)
+          : null,
+      lastError: json['lastError'] is String
+          ? json['lastError'] as String
+          : null,
+      queueSequence: (json['queueSequence'] as num?)?.toInt(),
+      playlistHash: json['playlistHash'] is String
+          ? json['playlistHash'] as String
+          : null,
+      runGeneration: (json['runGeneration'] as num?)?.toInt() ?? 0,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? createdAt,
     );
   }
 
@@ -122,8 +152,24 @@ class DownloadTask {
   final int failedSegments;
   final Uri? outputPath;
   final String? lastError;
+
+  /// Monotonic admission order assigned at creation (INV-S4, INV-S15).
+  /// Null for legacy rows until restore assigns one.
+  final int? queueSequence;
+
+  /// Fingerprint of the media playlist the segment store belongs to
+  /// (INV-S10). Null until the first plan is resolved.
+  final String? playlistHash;
+
+  /// Generation of the last admitted run. Diagnostics only.
+  final int runGeneration;
+
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  /// Content identity (INV-S7): one task per anime, episode and audio.
+  /// Matches `episodeDownloadKey` in the presentation layer.
+  String get dedupeKey => '$animeSessionId:$episodeNumber:${audio.name}';
 
   double get progress {
     if (totalSegments <= 0) return 0;
@@ -142,6 +188,13 @@ class DownloadTask {
       state == TaskState.queued ||
       state == TaskState.resolving;
 
+  /// True while the task can still start or continue work on its own.
+  bool get isRunnable =>
+      state == TaskState.queued ||
+      state == TaskState.resolving ||
+      state == TaskState.downloading ||
+      state == TaskState.assembling;
+
   DownloadTask copyWith({
     TaskState? state,
     int? totalSegments,
@@ -150,6 +203,9 @@ class DownloadTask {
     Uri? outputPath,
     String? lastError,
     bool clearError = false,
+    int? queueSequence,
+    String? playlistHash,
+    int? runGeneration,
     DateTime? updatedAt,
   }) {
     return DownloadTask(
@@ -168,6 +224,9 @@ class DownloadTask {
       failedSegments: failedSegments ?? this.failedSegments,
       outputPath: outputPath ?? this.outputPath,
       lastError: clearError ? null : (lastError ?? this.lastError),
+      queueSequence: queueSequence ?? this.queueSequence,
+      playlistHash: playlistHash ?? this.playlistHash,
+      runGeneration: runGeneration ?? this.runGeneration,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -189,6 +248,9 @@ class DownloadTask {
     'failedSegments': failedSegments,
     'outputPath': outputPath?.toString(),
     'lastError': lastError,
+    'queueSequence': queueSequence,
+    'playlistHash': playlistHash,
+    'runGeneration': runGeneration,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };

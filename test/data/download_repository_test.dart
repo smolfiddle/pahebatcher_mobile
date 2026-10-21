@@ -251,7 +251,7 @@ void main() {
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     final done = await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.completed)
@@ -287,7 +287,7 @@ void main() {
       posterBytes: (_) async => Uint8List.fromList([0xFF, 0xD8, 0xFF]),
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     final done = await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.completed)
@@ -317,7 +317,7 @@ void main() {
       posterBytes: (_) async => throw Exception('poster unavailable'),
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     final done = await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.isTerminal)
@@ -335,7 +335,7 @@ void main() {
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     final done = await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.completed)
@@ -358,7 +358,7 @@ void main() {
       keepTemp: true,
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.completed)
@@ -395,7 +395,7 @@ void main() {
       keepTemp: true,
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     final done = await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.completed)
@@ -419,7 +419,7 @@ void main() {
       autoRetry: false,
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     final failed = await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.failed)
@@ -455,7 +455,7 @@ void main() {
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await repo.cancel(task.taskId);
     hold.complete();
@@ -476,7 +476,7 @@ void main() {
       autoRetry: false,
     );
 
-    final task = await repo.enqueue(anime(), release());
+    final task = (await repo.enqueue(anime(), release())).task;
     await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.failed)

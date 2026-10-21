@@ -81,19 +81,30 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
   );
 
   final service = ref.watch(downloadNotificationServiceProvider);
-  repository.onAllTasksFinished = () => unawaited(service.stop());
 
+  // Service lifetime follows runnable work (decision D6, defect D-14): a
+  // queue of only paused/failed/completed tasks must not hold the
+  // foreground service. One owner only: this subscription.
+  var serviceRunning = false;
   final subscription = repository.watchTasks().listen((tasks) {
-    if (tasks.any((task) => !task.isTerminal)) {
+    final runnable = tasks.any((task) => task.isRunnable);
+    if (runnable && !serviceRunning) {
+      serviceRunning = true;
       unawaited(
         service.ensureRunning(DownloadNotificationService.describe(tasks)),
       );
-    } else {
+    } else if (runnable) {
+      unawaited(
+        service.ensureRunning(DownloadNotificationService.describe(tasks)),
+      );
+    } else if (serviceRunning) {
+      serviceRunning = false;
       unawaited(service.stop());
     }
   });
   ref.onDispose(() {
     unawaited(subscription.cancel());
+    unawaited(service.stop());
     unawaited(repository.dispose());
   });
 
@@ -107,12 +118,26 @@ final downloadsProvider = StreamProvider<List<DownloadTask>>((ref) async* {
 });
 
 /// Task lookup for completed badges and per-episode actions (FR-4.4).
+/// When duplicate keys exist (legacy data), the newest non-terminal task wins
+/// so the badge never shows a stale state under an active run (audit N8).
 final downloadTaskIndexProvider = Provider<Map<String, DownloadTask>>((ref) {
   final tasks =
       ref.watch(downloadsProvider).valueOrNull ?? const <DownloadTask>[];
-  return {
-    for (final task in tasks)
-      episodeDownloadKey(task.animeSessionId, task.episodeNumber, task.audio):
-          task,
-  };
+  final index = <String, DownloadTask>{};
+  for (final task in tasks) {
+    final key = episodeDownloadKey(
+      task.animeSessionId,
+      task.episodeNumber,
+      task.audio,
+    );
+    final existing = index[key];
+    if (existing == null) {
+      index[key] = task;
+      continue;
+    }
+    if (existing.isTerminal && !task.isTerminal) {
+      index[key] = task;
+    }
+  }
+  return index;
 });

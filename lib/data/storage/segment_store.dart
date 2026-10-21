@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -20,6 +21,7 @@ class SegmentManifest {
     required this.qualityLabel,
     required this.totalSegments,
     required this.updatedAt,
+    this.playlistHash,
     Map<int, SegmentRecord>? segments,
   }) : segments = segments ?? {};
 
@@ -27,13 +29,12 @@ class SegmentManifest {
     final episode = (json['episode'] as Map?)?.cast<String, dynamic>() ?? {};
     final segments = <int, SegmentRecord>{};
     for (final raw in (json['segments'] as List? ?? const [])) {
-      final record = SegmentRecord.fromJson(
-        (raw as Map).cast<String, dynamic>(),
-      );
-      segments[record.index] = record;
+      if (raw is! Map) continue;
+      final record = SegmentRecord.tryParse(raw.cast<String, dynamic>());
+      if (record != null) segments[record.index] = record;
     }
     return SegmentManifest(
-      taskId: json['taskId'] as String,
+      taskId: json['taskId'] as String? ?? '',
       episodeNumber: (episode['number'] as num?)?.toInt() ?? 0,
       episodeSessionId: episode['sessionId'] as String? ?? '',
       audio: AudioVariant.values.firstWhere(
@@ -42,7 +43,12 @@ class SegmentManifest {
       ),
       qualityLabel: json['quality'] as String? ?? '1080p',
       totalSegments: (json['totalSegments'] as num?)?.toInt() ?? 0,
-      updatedAt: DateTime.parse(json['updatedAt'] as String),
+      updatedAt:
+          DateTime.tryParse(json['updatedAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      playlistHash: json['playlistHash'] is String
+          ? json['playlistHash'] as String
+          : null,
       segments: segments,
     );
   }
@@ -54,6 +60,11 @@ class SegmentManifest {
   final String qualityLabel;
   final int totalSegments;
   final DateTime updatedAt;
+
+  /// Fingerprint of the media playlist these segments came from (INV-S10).
+  /// Null for manifests written before playlist tracking existed.
+  final String? playlistHash;
+
   final Map<int, SegmentRecord> segments;
 
   int get completedSegments =>
@@ -71,6 +82,7 @@ class SegmentManifest {
     'audio': audio.name,
     'quality': qualityLabel,
     'totalSegments': totalSegments,
+    'playlistHash': playlistHash,
     'segments': segments.values.map((record) => record.toJson()).toList(),
     'updatedAt': updatedAt.toIso8601String(),
   };
@@ -80,6 +92,14 @@ class SegmentManifest {
 ///
 /// Segments are written decrypted; the recorded SHA-256 is of the plaintext
 /// segment so a corrupt or truncated file is detected on resume.
+///
+/// Manifest writes are serialized per store instance so concurrent segment
+/// workers can never lose a record (INV-S9, defect D-07). The manifest map is
+/// snapshotted synchronously before the first await.
+///
+/// [deleteTask] fences the store: it stops accepting new writes, waits for
+/// in-flight ones, then removes the directory. A stale run can never resurrect
+/// a deleted task directory (audit N2).
 class SegmentStore {
   SegmentStore({
     required Directory root,
@@ -91,6 +111,16 @@ class SegmentStore {
   final String taskId;
   final Directory taskDirectory;
   final DateTime Function() _clock;
+
+  Future<void> _manifestChain = Future<void>.value();
+  final List<Future<void>> _inFlight = [];
+  bool _closed = false;
+
+  /// Test seam: awaited after the manifest temp file is written and before the
+  /// rename (handoff appendix A.7).
+  Future<void> Function()? debugBeforeRename;
+
+  bool get isClosed => _closed;
 
   File get manifestFile => File(p.join(taskDirectory.path, 'manifest.json'));
 
@@ -106,6 +136,7 @@ class SegmentStore {
     required String episodeSessionId,
     required AudioVariant audio,
     required String qualityLabel,
+    String? playlistHash,
   }) async {
     await taskDirectory.create(recursive: true);
     final manifest = SegmentManifest(
@@ -115,6 +146,7 @@ class SegmentStore {
       audio: audio,
       qualityLabel: qualityLabel,
       totalSegments: totalSegments,
+      playlistHash: playlistHash,
       updatedAt: _clock(),
     );
     await writeManifest(manifest);
@@ -138,26 +170,34 @@ class SegmentStore {
     }
   }
 
-  Future<void> writeManifest(SegmentManifest manifest) async {
-    await taskDirectory.create(recursive: true);
-    // Unique temp name: several segment workers persist the manifest
-    // concurrently, and a shared temp path loses the rename race.
-    final temp = File(
-      '${manifestFile.path}.${_tempToken()}.tmp',
-    );
-    await temp.writeAsString(jsonEncode(manifest.toJson()), flush: true);
-    await temp.rename(manifestFile.path);
+  /// Serializes manifest writes through one chain. The manifest map is
+  /// snapshotted synchronously (INV-S9) so a later write can never carry an
+  /// older map than one already queued.
+  Future<void> writeManifest(SegmentManifest manifest) {
+    final payload = jsonEncode(manifest.toJson());
+    final run = _manifestChain.then((_) => _writeManifestBytes(payload));
+    _manifestChain = run.then<void>((_) {}, onError: (Object _) {});
+    return _track(run);
   }
 
-  static String _tempToken() {
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    final salt = Random().nextInt(1 << 32).toRadixString(16);
-    return '$stamp-$salt';
+  Future<void> _writeManifestBytes(String payload) async {
+    await _ensureOpen();
+    await taskDirectory.create(recursive: true);
+    final temp = File('${manifestFile.path}.${_tempToken()}.tmp');
+    await temp.writeAsString(payload, flush: true);
+    await debugBeforeRename?.call();
+    await _ensureOpen();
+    await temp.rename(manifestFile.path);
   }
 
   /// Writes the segment to `seg_XXXXXX.ts.tmp`, flushes, then atomically
   /// renames to `seg_XXXXXX.ts` (INV-3).
-  Future<SegmentRecord> writeSegment(int index, List<int> bytes) async {
+  Future<SegmentRecord> writeSegment(int index, List<int> bytes) {
+    return _track(_writeSegment(index, bytes));
+  }
+
+  Future<SegmentRecord> _writeSegment(int index, List<int> bytes) async {
+    await _ensureOpen();
     await taskDirectory.create(recursive: true);
     final target = segmentFile(index);
     final temp = tempSegmentFile(index);
@@ -168,6 +208,7 @@ class SegmentStore {
     } finally {
       await handle.close();
     }
+    await _ensureOpen();
     await temp.rename(target.path);
     return SegmentRecord(
       index: index,
@@ -223,10 +264,49 @@ class SegmentStore {
     return builder.takeBytes();
   }
 
+  /// Removes every artifact of the task. Fences the store first: in-flight
+  /// writes finish, new writes fail fast, and the directory cannot be
+  /// recreated afterwards (audit N2).
   Future<void> deleteTask() async {
+    _closed = true;
+    await Future.wait(List<Future<void>>.of(_inFlight));
+    await _manifestChain;
     if (await taskDirectory.exists()) {
       await taskDirectory.delete(recursive: true);
     }
+  }
+
+  /// Drops all segment files and the manifest so a drifted playlist can start
+  /// clean (INV-S10, defect D-09). Keeps the store usable.
+  Future<void> reset() async {
+    await _manifestChain;
+    if (await taskDirectory.exists()) {
+      await taskDirectory.delete(recursive: true);
+    }
+    await taskDirectory.create(recursive: true);
+  }
+
+  Future<T> _track<T>(Future<T> action) async {
+    final gate = Completer<void>();
+    _inFlight.add(gate.future);
+    try {
+      return await action;
+    } finally {
+      gate.complete();
+      _inFlight.remove(gate.future);
+    }
+  }
+
+  Future<void> _ensureOpen() async {
+    if (_closed) {
+      throw StorageException('Segment store for $taskId is closed');
+    }
+  }
+
+  static String _tempToken() {
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final salt = Random().nextInt(1 << 32).toRadixString(16);
+    return '$stamp-$salt';
   }
 
   static String _pad(int index) => index.toString().padLeft(6, '0');

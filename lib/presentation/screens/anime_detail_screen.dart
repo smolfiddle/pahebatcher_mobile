@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/repositories/download_repository.dart';
 import '../../domain/errors.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/app_config.dart';
@@ -59,17 +60,26 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
         AudioVariant.sub;
     try {
       final repository = await ref.read(downloadRepositoryProvider.future);
-      final queued = <String>{};
+      var queued = 0;
+      var present = 0;
+      var reactivated = 0;
       for (final release in releases) {
-        final task = await repository.enqueue(
+        final outcome = await repository.enqueue(
           widget.anime,
           release.copyWith(audio: audio),
         );
-        queued.add(task.taskId);
+        switch (outcome.status) {
+          case EnqueueStatus.queued:
+            queued++;
+          case EnqueueStatus.alreadyPresent:
+            present++;
+          case EnqueueStatus.reactivated:
+            reactivated++;
+        }
       }
       _clearSelection();
       messenger.showSnackBar(
-        SnackBar(content: Text('Queued ${queued.length} episodes')),
+        SnackBar(content: Text(describeEnqueueOutcome(queued, present, reactivated))),
       );
     } on AppException catch (error) {
       messenger.showSnackBar(
@@ -374,7 +384,7 @@ class _ReleaseTile extends ConsumerWidget {
       onLongPress: onToggle,
       onTap: selecting
           ? onToggle
-          : () => _showEpisodeActions(context, ref, playablePath),
+          : () => _showEpisodeActions(context, ref, playablePath, task),
       leading: selecting
           ? Checkbox(value: selected, onChanged: (_) => onToggle())
           : CircleAvatar(
@@ -432,7 +442,9 @@ class _ReleaseTile extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     String? playablePath,
+    DownloadTask? task,
   ) async {
+    final state = task?.state;
     final action = await showModalBottomSheet<_EpisodeAction>(
       context: context,
       showDragHandle: true,
@@ -456,13 +468,32 @@ class _ReleaseTile extends ConsumerWidget {
               onTap: () =>
                   Navigator.of(sheetContext).pop(_EpisodeAction.stream),
             ),
-            ListTile(
-              key: const ValueKey('episode-download'),
-              leading: const Icon(Icons.download_outlined),
-              title: const Text('Download'),
-              onTap: () =>
-                  Navigator.of(sheetContext).pop(_EpisodeAction.download),
-            ),
+            // State-aware download actions (defect D-18): never offer a
+            // duplicate download for a completed or active episode.
+            if (state == TaskState.paused)
+              ListTile(
+                key: const ValueKey('episode-resume'),
+                leading: const Icon(Icons.play_arrow),
+                title: const Text('Resume download'),
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_EpisodeAction.resume),
+              )
+            else if (state == TaskState.failed)
+              ListTile(
+                key: const ValueKey('episode-retry'),
+                leading: const Icon(Icons.refresh),
+                title: const Text('Retry download'),
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_EpisodeAction.resume),
+              )
+            else if (state == null || state == TaskState.cancelled)
+              ListTile(
+                key: const ValueKey('episode-download'),
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('Download'),
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_EpisodeAction.download),
+              ),
           ],
         ),
       ),
@@ -477,6 +508,12 @@ class _ReleaseTile extends ConsumerWidget {
         await _stream(context, ref);
       case _EpisodeAction.download:
         await _enqueueEpisode(context, ref, anime, release);
+      case _EpisodeAction.resume:
+        final repository = await ref.read(downloadRepositoryProvider.future);
+        final target = task;
+        if (target != null) {
+          await repository.resume(target.taskId);
+        }
       case null:
         break;
     }
@@ -554,7 +591,19 @@ class _ReleaseTile extends ConsumerWidget {
   }
 }
 
-enum _EpisodeAction { play, stream, download }
+enum _EpisodeAction { play, stream, download, resume }
+
+/// Truthful batch message (defect D-18): queued / already present /
+/// reactivated counts instead of a bare task-ID total.
+String describeEnqueueOutcome(int queued, int present, int reactivated) {
+  final parts = <String>[
+    if (queued > 0) '$queued queued',
+    if (reactivated > 0) '$reactivated reactivated',
+    if (present > 0) '$present already present',
+  ];
+  if (parts.isEmpty) return 'Nothing to queue';
+  return parts.join(' \u00b7 ');
+}
 
 Future<void> _enqueueEpisode(
   BuildContext context,
@@ -605,14 +654,20 @@ Future<void> _enqueueEpisode(
       if (chosen == null) return;
       audio = chosen;
     }
-    await repository.enqueue(anime, release.copyWith(audio: audio));
+    final outcome = await repository.enqueue(
+      anime,
+      release.copyWith(audio: audio),
+    );
+    final label = switch (outcome.status) {
+      EnqueueStatus.queued =>
+        'Queued E${release.number} (${audio.label.toUpperCase()})',
+      EnqueueStatus.reactivated =>
+        'Retrying E${release.number} (${audio.label.toUpperCase()})',
+      EnqueueStatus.alreadyPresent =>
+        'E${release.number} ${outcome.message ?? 'already present'}',
+    };
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          'Queued E${release.number} '
-          '(${audio.label.toUpperCase()})',
-        ),
-      ),
+      SnackBar(content: Text(label)),
     );
   } on AppException catch (error) {
     messenger.showSnackBar(
@@ -645,6 +700,24 @@ class _DownloadAction extends ConsumerWidget {
       );
     }
 
+    // Paused is non-terminal: it must be matched before the active branch
+    // or the row shows a dead spinner and can never resume (audit N9).
+    if (current != null && current.state == TaskState.paused) {
+      return IconButton(
+        tooltip: 'Resume download',
+        icon: const Icon(Icons.play_arrow),
+        onPressed: () => _resume(context, ref, current),
+      );
+    }
+
+    if (current != null && current.state == TaskState.failed) {
+      return IconButton(
+        tooltip: 'Retry download',
+        icon: Icon(Icons.refresh, color: theme.colorScheme.error),
+        onPressed: () => _resume(context, ref, current),
+      );
+    }
+
     if (current != null && !current.isTerminal) {
       final progress = current.totalSegments > 0
           ? current.completedSegments / current.totalSegments
@@ -657,14 +730,6 @@ class _DownloadAction extends ConsumerWidget {
           child: CircularProgressIndicator(strokeWidth: 2, value: progress),
         ),
         onPressed: null,
-      );
-    }
-
-    if (current != null && current.state == TaskState.paused) {
-      return IconButton(
-        tooltip: 'Resume download',
-        icon: const Icon(Icons.play_arrow),
-        onPressed: () => _resume(context, ref, current),
       );
     }
 
@@ -768,13 +833,24 @@ class _BatchDownloadMenu extends ConsumerWidget {
     }
     try {
       final repository = await ref.read(downloadRepositoryProvider.future);
-      final queued = <String>{};
+      var queued = 0;
+      var present = 0;
+      var reactivated = 0;
       for (final release in releases) {
-        final task = await repository.enqueue(anime, release);
-        queued.add(task.taskId);
+        final outcome = await repository.enqueue(anime, release);
+        switch (outcome.status) {
+          case EnqueueStatus.queued:
+            queued++;
+          case EnqueueStatus.alreadyPresent:
+            present++;
+          case EnqueueStatus.reactivated:
+            reactivated++;
+        }
       }
       messenger.showSnackBar(
-        SnackBar(content: Text('Queued ${queued.length} episodes')),
+        SnackBar(
+          content: Text(describeEnqueueOutcome(queued, present, reactivated)),
+        ),
       );
     } on AppException catch (error) {
       messenger.showSnackBar(
