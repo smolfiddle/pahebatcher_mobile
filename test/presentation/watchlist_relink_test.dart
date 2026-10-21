@@ -198,3 +198,7 @@ void main() {
     expect(repository.saved.single.addedAt, addedAt);
   });
 }
+
+void manualRelinkTests() {
+  // These tests use the same setUp/helpers from main()
+}

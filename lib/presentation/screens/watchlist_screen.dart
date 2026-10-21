@@ -79,16 +79,11 @@ class WatchlistScreen extends ConsumerWidget {
     }
 
     final message = switch (result.status) {
-      RelinkStatus.relinked =>
-        'Relinked to ${result.newSessionId}',
-      RelinkStatus.notFound =>
-        'No matching series found for "${entry.anime.title}"',
-      RelinkStatus.ambiguous =>
-        'Multiple matches found; cannot auto-relink',
-      RelinkStatus.unknownTitle =>
-        'Title unknown; cannot search',
+      RelinkStatus.relinked => 'Relinked to ${result.newSessionId}',
+      RelinkStatus.notFound => 'No new session found. Link may still be active.',
+      RelinkStatus.ambiguous => 'Multiple matches found; cannot auto-relink.',
+      RelinkStatus.unknownTitle => 'Title unknown; cannot search.',
     };
-
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 }
