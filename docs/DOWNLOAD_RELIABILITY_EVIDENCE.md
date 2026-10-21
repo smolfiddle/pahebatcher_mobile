@@ -3,7 +3,7 @@
 Date: 2026-10-21
 Spec: `spec_download_reliability_handoff.md` (PBM-HANDOFF-001, v1.0)
 Parent: `spec_flutter_pahebatcher.md` (PBM-SPEC-001, v1.0, amended)
-Branch: `fix/download-reliability`
+Branch: `p3_6`
 Audit input: `docs/AUDIT_SWARM_2026-10-21.md`
 
 ## Baseline (before the fix round)
@@ -38,7 +38,7 @@ lives in the test files; gaps are listed in the open loops until closed.
 
 ## Work log
 
-Commits on `fix/download-reliability`:
+Commits on `p3_6`:
 
 | Commit | Workstream | Defects fixed |
 | :--- | :--- | :--- |
