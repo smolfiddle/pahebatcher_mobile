@@ -506,14 +506,15 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   Future<void> _returnToSite(InAppWebViewController controller) async {
+    // Check origin first: if already at site, skip the media wait entirely.
+    final current = _currentPageUrl;
+    if (current != null && current.startsWith(kTargetUrl)) return;
     // Wait for in-flight media fetches before navigating away (audit N3).
-    // A site return during media JS execution sends the fetch to the wrong
-    // origin and produces a spurious FETCH_ERROR retry storm.
     while (_mediaInFlight > 0) {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    final current = _currentPageUrl;
-    if (current != null && !current.startsWith(kTargetUrl)) {
+    final now = _currentPageUrl;
+    if (now != null && !now.startsWith(kTargetUrl)) {
       try {
         await _serializedNavigate(controller, Uri.parse(kTargetUrl));
       } catch (_) {
@@ -794,6 +795,7 @@ class WebViewFetchTransport implements PaheTransport {
     _initFuture = null;
     _activeUserAgent = null;
     _pageUserAgent = null;
+    _currentPageUrl = null;
     for (final pending in _pending.values) {
       if (!pending.completer.isCompleted) {
         pending.completer.completeError(_cancelled(pending.uri));
