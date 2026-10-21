@@ -756,9 +756,10 @@ await player.setAudioTrack(tracks[index]);
 **Amendment 2026-10-20 (approved during P3).** Tapping an episode row SHALL open
 an action sheet with Play downloaded (only when a completed copy exists), Stream,
 and Download. Play downloaded opens the MP4 in the Android app chooser, so the
-user can pick an external player. In-app `media_kit` playback remains Phase 4
-work. Downloaded files are shared through a `FileProvider` authority
-(`<applicationId>.fileprovider`) with a read grant.
+user can pick an external player. **In-app `media_kit` playback is descoped
+permanently (2026-10-21).** External playback is the product decision: the
+user picks their preferred player. Downloaded files are shared through a
+`FileProvider` authority (`<applicationId>.fileprovider`) with a read grant.
 Stream resolves the episode with the configured quality and audio, then the app
 starts a tokenized loopback HLS proxy. The proxy fetches the manifest, keys and
 segments through the WebView transport with the stream's Referer and UA,
@@ -770,7 +771,8 @@ minutes without requests or 4 hours in total, and stops on the next stream or
 app teardown. While a stream is active the app SHALL hold a `mediaPlayback`
 foreground service with an ongoing notification, so Android does not freeze the
 cached process and stall the WebView fetches; the service SHALL stop with the
-proxy. The external player must support HLS; in-app playback remains Phase 4.
+proxy. The external player must support HLS; in-app playback is descoped
+permanently (2026-10-21).
 
 **Amendment 2026-10-20 (approved during P3, stream player).** Streaming SHALL
 launch mpv (`is.xyz.mpv`) directly instead of the Android app chooser. mpv is
@@ -1116,7 +1118,7 @@ record; no independent human QA pass is required.
 | R1  | `lm_video_download` lacks true atomic write | Medium     | High     | Fork storage layer; implement contract in §8.2                            | Eng     |
 | R2  | Cloudflare blocks WebView solver            | High       | Critical | Manual cookie fallback (mandatory); UA binding                            | Eng     |
 | R3  | Android 15 `dataSync` 6h cap                | Medium     | Medium   | Document; auto-resume on foreground; evaluate `userInitiatedDataTransfer` | Eng     |
-| R4  | `media_kit` HLS track-switch bugs           | Medium     | Medium   | Fallback to URL-level variant switching                                   | Eng     |
+| R4  | ~~`media_kit` HLS track-switch bugs~~ **Retired 2026-10-21**    | —          | —        | Descoped: external player is permanent                                     | —       |
 | R5  | libmpv ABI gaps on older devices            | Low        | Medium   | Restrict to arm64 if needed                                               | Eng     |
 | R6  | AnimePahe DOM changes break scraping        | High       | High     | Defensive parsing; remote-configurable selectors                          | Eng     |
 | R7  | Legal/policy exposure                       | Medium     | High     | Disclaimer; no bundled content; direct distribution                       | Product |
@@ -1148,9 +1150,9 @@ record; no independent human QA pass is required.
 | **P2 — Scraping & Clearance** | 5–6   | `AnimePaheRepository`, `CloudflareRepository`, challenge flow    | Search + episode listing work end-to-end        |
 | **P3 — Download Engine**      | 7–8   | `DownloadRepository`, foreground service, manifest/resume        | T-1, T-2 pass; T-10 waived (2026-10-21)         |
 | **P3.5 — Utility Slices**     | —     | Manual watchlist; downloads grouped by series                    | Device-verified; full suite green               |
-| **P4 — Playback**             | 9–10  | `PlaybackService`, player UI, track switching                    | T-8, T-9 pass                                   |
-| **P5 — Watchlist & Library**  | 11–12 | Watchlist reconciliation, session management, export             | T-11 passes                                     |
-| **P6 — Hardening**            | 13–14 | Error polish, accessibility, performance, soak tests             | All NFRs met; crash-free ≥ 99.5%                |
+| **P3.6 — Download Reliability** | —   | Scheduler, run tokens, dedupe, serialized persistence, transport fixes | D-01..D-18 fixed or deferred; device-verified |
+| **P5 — Watchlist & Library**  | 9–10  | Watchlist reconciliation, session management, export             | T-11 passes                                     |
+| **P6 — Hardening**            | 11–12 | Error polish, accessibility, performance, soak tests             | All NFRs met; crash-free ≥ 99.5%                |
 
 **P3.5 amendment 2026-10-21 (developer).** P3.5 was not in the original
 roadmap. The developer added it while testing the app during P3: after using
@@ -1159,6 +1161,25 @@ right to add before playback work, so both were implemented and verified on the
 TECNO KL6. P3.5 covers only those two slices. The P5 watchlist reconciliation,
 new-episode checks, auto-download, deleted-episode memory, and session-ID
 relinking remain P5 work. Evidence: `docs/P3_5_EVIDENCE.md`.
+
+**P4 descoping amendment 2026-10-21 (developer).** In-app `media_kit`
+playback is descoped permanently. External playback is the product decision:
+mpv for HLS streams (spec 8.4 amendments) and the Android app chooser for
+downloaded MP4s. Rationale: external players are more capable, user-chosen,
+and avoid the APK size cost of libmpv native libs (~20-30MB per ABI). FR-7.2
+(audio track switching) and FR-7.3 (quality switching) are satisfied by the
+external player's own controls. FR-7.6 (URL expiry re-resolve) is handled by
+the loopback proxy's re-resolve path. T-8 and T-9 are removed from the exit
+criteria. Risk R4 (media_kit HLS track-switch bugs) is retired.
+
+**P3.6 amendment 2026-10-21 (developer).** P3.6 covers the download
+reliability fix round driven by `spec_download_reliability_handoff.md` and
+`docs/AUDIT_SWARM_2026-10-21.md`. Deliverables: `RunToken` generation
+fencing, coalesced scheduler with refill, content-key dedupe with
+`EnqueueOutcome`, serialized persistence (registry writer queue, manifest
+chain), playlist fingerprint, single retry owner, 403 scope fix, WebView
+reset cascade fix, assembly memory reduction. Evidence:
+`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`.
 
 ---
 

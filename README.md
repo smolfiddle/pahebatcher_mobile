@@ -6,11 +6,11 @@ changing code.
 
 ## Status
 
-Phase 3.5 implemented and device-tested on a physical TECNO KL6 (Android 14,
-arm64). P3.5 was added by the developer after app testing. P3 is
-developer-verified and accepted for this build: T-10 (foreground-service
-survival soak) is waived, and the separate human acceptance gate is amended to
-the developer's device runs and evidence docs.
+Phase 3.6 (download reliability) implemented and device-tested on a physical
+TECNO KL6 (Android 14, arm64). P3 is developer-verified and accepted for this
+build: T-10 (foreground-service survival soak) is waived, and the separate
+human acceptance gate is amended to the developer's device runs and evidence
+docs.
 
 - P0/R1: `lm_video_download` audit. The package does not expose per-segment
   hooks and does not perform atomic segment writes. An app-owned segment store
@@ -38,12 +38,19 @@ the developer's device runs and evidence docs.
 - P3.5 (developer-added after app testing): manual watchlist add/remove with
   file persistence, and Downloads grouped by series. Full watchlist
   reconciliation remains P5 work.
+- P3.6 (download reliability): scheduler with `RunToken` generation fencing,
+  coalesced refill after every transition, content-key dedupe with
+  `EnqueueOutcome`, serialized persistence (registry writer queue, manifest
+  chain), playlist fingerprint with reset-on-drift, single retry owner,
+  403 scope fix, WebView reset cascade fix, assembly memory reduction.
+  126 tests green, device-verified on TECNO KL6.
 
 Evidence and decisions live in [`docs/P0_EVIDENCE.md`](docs/P0_EVIDENCE.md),
 [`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md),
 [`docs/P2_EVIDENCE.md`](docs/P2_EVIDENCE.md),
-[`docs/P3_EVIDENCE.md`](docs/P3_EVIDENCE.md) and
-[`docs/P3_5_EVIDENCE.md`](docs/P3_5_EVIDENCE.md).
+[`docs/P3_EVIDENCE.md`](docs/P3_EVIDENCE.md),
+[`docs/P3_5_EVIDENCE.md`](docs/P3_5_EVIDENCE.md) and
+[`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`](docs/DOWNLOAD_RELIABILITY_EVIDENCE.md).
 
 ## Requirements
 
@@ -66,21 +73,25 @@ flutter run -d <device-id>
 - T-10 was waived on 2026-10-21: foreground-service survival across 30 minutes
   of backgrounding was not recorded as a soak. The service record was observed
   during shorter runs, and the residual OEM background-kill risk is accepted.
-- Only “Saga of Tanya the Evil” has been exercised end-to-end; other series and
+- Only "Saga of Tanya the Evil" has been exercised end-to-end; other series and
   dual-audio pages are unverified on device.
 - Downloads tiles can briefly show the poster placeholder while the poster
   loads, or keep it for tasks persisted before `posterUrl` existed.
 - Watchlist is manual only: long-press a search result or use the bookmark
   button on the detail screen to add or remove a series. It persists in
   `documents/watchlist.json`. New-episode checks, auto-download, deleted-episode
-  memory, and session-ID relinking are not implemented.
-- In-app playback (`media_kit`), track switching and export remain
-  future/Phase 4 work. External streaming keeps the proxy alive with a
-  `mediaPlayback` foreground service and launches mpv directly; VLC and
-  NextPlayer stall or crash on the proxy stream, so mpv is the only supported
-  stream player. mpv playback is confirmed on device, but Android 14+ and OEM
-  background limits can still kill the app activity that hosts the proxy; the
-  foreground service reduces, but does not remove, that risk.
+  memory, and session-ID relinking are not implemented (P5 work).
+- **In-app `media_kit` playback is descoped permanently (2026-10-21).**
+  External playback is the product decision: mpv for HLS streams and the
+  Android app chooser for downloaded MP4s. Users pick their preferred player.
+  mpv is the only supported stream player; VLC and NextPlayer stall or crash
+  on the proxy stream. Android 14+ and OEM background limits can still kill
+  the app activity that hosts the proxy; the `mediaPlayback` foreground
+  service reduces, but does not remove, that risk.
+- Export to public `Movies/` via MediaStore remains P5 work (FR-11.x).
 - Manual-entry clearance and expiry handling are unit-tested only.
 - Android 15+ `dataSync` has a 6-hour/24-hour cap; downloads resume when the app
   is foregrounded (spec 8.3).
+- Download reliability: D-05 (per-task fair media budget), D-12 (output
+  collision sidecar), D-16 (progress throttling) are deferred with reasons
+  in `docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`.

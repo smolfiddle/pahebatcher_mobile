@@ -7,7 +7,7 @@
 | Document ID | PBM-HANDOFF-001 |
 | Version | 1.0 |
 | Date | 2026-10-21 |
-| Status | Ready for implementation |
+| Status | Implemented (P3.6, 2026-10-21) |
 | Parent contract | `spec_flutter_pahebatcher.md` (PBM-SPEC-001, v1.0, amended) |
 | Repository | `flutter_pahebatcher` |
 | Target | Android 14+, Flutter/Dart, arm64 device |

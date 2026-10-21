@@ -4,15 +4,17 @@ The specification file `spec_flutter_pahebatcher.md` is the source of truth.
 Read it before any implementation work. If reality contradicts it, stop and
 ask; spec amendments are deliberate and attributed, never silent.
 
-Current stage: Phase 3.5 implemented and device-tested on a physical TECNO KL6
-(Android 14). P3.5 was added by the developer after app testing: manual
-watchlist add/remove and Downloads grouped by series. Phase 3 is
-developer-verified and accepted for this build; the separate human acceptance
-gate is amended to the developer's device runs and evidence docs. T-10
-(30-minute foreground-service soak) is waived. Evidence:
-`docs/P0_EVIDENCE.md` through `docs/P3_5_EVIDENCE.md`. P3.5 does not include P5
-watchlist reconciliation. Spec 8.2 and 8.6 carry approved transport/referer
-amendments; 8.4 carries the external-player amendment (all dated 2026-10-20).
+Current stage: Phase 3.6 (download reliability) implemented and device-tested
+on a physical TECNO KL6 (Android 14). P3.5 added manual watchlist and grouped
+Downloads. P3.6 added scheduler/run-token lifecycle, content-key dedupe,
+serialized persistence, playlist fingerprint, single retry owner, and
+transport fixes. In-app `media_kit` playback is descoped permanently
+(2026-10-21): external player is the product decision. Phase 3 is
+developer-verified and accepted; T-10 waived. Evidence:
+`docs/P0_EVIDENCE.md` through `docs/P3_5_EVIDENCE.md` and
+`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`. P3.6 does not include P5 watchlist
+reconciliation or export. Spec 8.2 and 8.6 carry approved transport/referer
+amendments; 8.4 carries the external-player and P4-descoping amendments.
 
 ## Non-negotiables
 
