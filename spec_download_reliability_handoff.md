@@ -174,7 +174,7 @@ Tests and fixtures:
 
 Upstream reference:
 
-- `/home/jjjarder/Desktop/PROJECT_with_deps/pahebatcher/build/lib/pahebatcher/downloader.py`
+- `/home/user/Desktop/PROJECT_with_deps/pahebatcher/build/lib/pahebatcher/downloader.py`
 
 ### 2.4 Code map and current line anchors
 

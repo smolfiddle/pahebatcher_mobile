@@ -1,85 +1,85 @@
-00:00 +0: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart
-00:00 +0: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:00 +1: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:00 +2: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:00 +3: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:00 +4: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:04 +5: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:04 +6: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:04 +7: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:04 +8: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:05 +9: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:05 +10: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: episodes list newest first and toggle order
-00:06 +11: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
-00:06 +12: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
-00:06 +13: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
-00:06 +14: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
-00:06 +15: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: empty results show the empty state
-00:06 +16: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:07 +17: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:08 +18: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:08 +19: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:08 +20: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:08 +21: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:08 +22: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:09 +23: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:09 +24: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:09 +25: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:09 +26: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:09 +27: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:09 +28: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:09 +29: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:10 +30: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: attaches clearance cookie and captured UA
+00:00 +0: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart
+00:00 +0: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:00 +1: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:00 +2: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:00 +3: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:00 +4: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:04 +5: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:04 +6: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:04 +7: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:04 +8: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:05 +9: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:05 +10: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: episodes list newest first and toggle order
+00:06 +11: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
+00:06 +12: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
+00:06 +13: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
+00:06 +14: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
+00:06 +15: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: empty results show the empty state
+00:06 +16: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:07 +17: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:08 +18: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:08 +19: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:08 +20: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:08 +21: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:08 +22: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:09 +23: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:09 +24: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:09 +25: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:09 +26: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:09 +27: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:09 +28: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:09 +29: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:10 +30: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: attaches clearance cookie and captured UA
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:10 +31: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: 403 invalidates clearance and raises ChallengeRequired
+00:10 +31: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: 403 invalidates clearance and raises ChallengeRequired
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP 403 body: {}
-00:10 +32: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: challenge HTML body raises ChallengeRequired
+00:10 +32: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: challenge HTML body raises ChallengeRequired
 PaheHTTP animepahe.pw/ attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/ status=200
-00:10 +33: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: retries 5xx and succeeds without resending cookie twice
+00:10 +33: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: retries 5xx and succeeds without resending cookie twice
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api attempt=2 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api attempt=3 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:10 +34: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: does not retry 404
+00:10 +34: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: does not retry 404
 PaheHTTP animepahe.pw/missing attempt=1 cookie=true ua=test-user-agent
-00:10 +35: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: honors retry-after on 429
+00:10 +35: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: honors retry-after on 429
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api attempt=2 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:10 +36: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: invalid JSON raises ParseException
+00:10 +36: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: invalid JSON raises ParseException
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:10 +37: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: custom UA overrides clearance without sending its cookie
+00:10 +37: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: custom UA overrides clearance without sending its cookie
 PaheHTTP kwik.si/e/abc attempt=1 cookie=false ua=custom-ua
 PaheHTTP kwik.si/e/abc status=200
-00:10 +38: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: stores and returns values within the TTL
-00:11 +39: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: expires entries after the TTL and evicts them
-00:11 +40: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: invalidate removes one key or everything
-00:11 +41: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: ensureClearance throws when nothing is stored
-00:11 +42: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: saveFromWebView stores a non-manual clearance
-00:11 +43: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry wins over WebView capture without force
-00:12 +44: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: forced WebView capture replaces the manual entry
-00:12 +45: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: clearance expires after the TTL
-00:12 +46: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: invalidate drops stored clearance
-00:12 +47: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry requires both fields
-00:12 +48: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch parses anime items with metadata
-00:12 +49: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch skips items without a session
-00:12 +50: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch returns empty list when data is missing
-00:12 +51: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (setUpAll)
-00:12 +51: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage maps pagination and totals
-00:12 +52: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage uses the anime block for metadata
-00:12 +53: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage keeps both audio variants and heuristics
-00:12 +54: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage play url and title handling
-00:12 +55: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (tearDownAll)
-00:12 +55: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons parses kwik buttons with audio and fansub
-00:12 +56: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons returns empty when menu missing
-00:13 +57: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: missing file yields defaults
-00:13 +58: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save then load roundtrips values
-00:13 +59: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save leaves no temporary file behind
-00:13 +60: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: corrupt file yields defaults and logs
-00:13 +61: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: invalid keys are substituted and logged
-00:13 +62: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: newer schema version is tolerated
+00:10 +38: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: stores and returns values within the TTL
+00:11 +39: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: expires entries after the TTL and evicts them
+00:11 +40: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: invalidate removes one key or everything
+00:11 +41: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: ensureClearance throws when nothing is stored
+00:11 +42: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: saveFromWebView stores a non-manual clearance
+00:11 +43: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry wins over WebView capture without force
+00:12 +44: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: forced WebView capture replaces the manual entry
+00:12 +45: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: clearance expires after the TTL
+00:12 +46: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: invalidate drops stored clearance
+00:12 +47: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry requires both fields
+00:12 +48: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch parses anime items with metadata
+00:12 +49: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch skips items without a session
+00:12 +50: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch returns empty list when data is missing
+00:12 +51: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (setUpAll)
+00:12 +51: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage maps pagination and totals
+00:12 +52: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage uses the anime block for metadata
+00:12 +53: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage keeps both audio variants and heuristics
+00:12 +54: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage play url and title handling
+00:12 +55: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (tearDownAll)
+00:12 +55: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons parses kwik buttons with audio and fansub
+00:12 +56: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons returns empty when menu missing
+00:13 +57: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: missing file yields defaults
+00:13 +58: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save then load roundtrips values
+00:13 +59: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save leaves no temporary file behind
+00:13 +60: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: corrupt file yields defaults and logs
+00:13 +61: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: invalid keys are substituted and logged
+00:13 +62: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: newer schema version is tolerated
 00:13 +63: All tests passed!

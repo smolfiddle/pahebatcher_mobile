@@ -26,45 +26,45 @@ Downloading packages...
 Got dependencies!
 23 packages have newer versions incompatible with dependency constraints.
 Try `flutter pub outdated` for more information.
-00:00 +0: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart
-00:00 +0: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: debounces rapid query changes to the last one
-00:00 +1: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: clearing the query resets state without a call
-00:00 +2: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: maps errors into state and retry re-runs the query
-00:00 +3: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: state tracks the latest query through debounce and completion
-00:00 +4: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart
-00:02 +4: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: search shows result cards and opens the detail screen
-00:05 +5: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: episodes list newest first and toggle order
-00:06 +6: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: empty results show the empty state
-00:06 +7: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: challenge error offers the solve button
-00:06 +8: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart
-00:08 +8: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
-00:10 +9: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
-00:11 +10: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
-00:12 +11: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart
-00:13 +11: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: writes segments atomically and records checksums
-00:13 +12: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: resume plan lists only missing segments
-00:13 +13: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: resume plan re-downloads corrupt segments
-00:13 +14: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: partial temp file is ignored on resume
-00:13 +15: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart
-00:14 +15: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: describe aggregates active tasks
-00:14 +16: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: describe reports idle when nothing is active
-00:14 +17: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: settingsFromConfig maps config fields
-00:14 +18: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: episodeDownloadKey is stable per rendition
-00:14 +19: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/external_player_test.dart
-00:15 +19: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/external_player_test.dart: opens an existing file through the platform channel
-00:15 +20: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/external_player_test.dart: missing file is reported without calling the channel
-00:15 +21: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart
-00:16 +21: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: detects challenge markers in URL
-00:16 +22: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: detects challenge markers in HTML
-00:16 +23: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: normal page is not a challenge
-00:16 +24: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart
-00:16 +24: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: defaults match the specification
-00:16 +25: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: fromJson falls back and reports substitutions
-00:16 +26: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: missing keys keep defaults without substitutions
-00:16 +27: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: encode and decode roundtrip preserves values
-00:16 +28: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: empty manual clearance strings become null
-00:16 +29: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart
-00:17 +29: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: enqueue downloads, assembles and cleans up
+00:00 +0: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart
+00:00 +0: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: debounces rapid query changes to the last one
+00:00 +1: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: clearing the query resets state without a call
+00:00 +2: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: maps errors into state and retry re-runs the query
+00:00 +3: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_query_controller_test.dart: state tracks the latest query through debounce and completion
+00:00 +4: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart
+00:02 +4: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: search shows result cards and opens the detail screen
+00:05 +5: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: episodes list newest first and toggle order
+00:06 +6: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: empty results show the empty state
+00:06 +7: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/search_flow_test.dart: challenge error offers the solve button
+00:06 +8: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart
+00:08 +8: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: first launch shows onboarding, completing it shows the shell
+00:10 +9: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: returning users land on the shell with four tabs
+00:11 +10: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/presentation/app_shell_test.dart: settings changes persist to the repository
+00:12 +11: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart
+00:13 +11: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: writes segments atomically and records checksums
+00:13 +12: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: resume plan lists only missing segments
+00:13 +13: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: resume plan re-downloads corrupt segments
+00:13 +14: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/segment_store_spike_test.dart: partial temp file is ignored on resume
+00:13 +15: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart
+00:14 +15: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: describe aggregates active tasks
+00:14 +16: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: describe reports idle when nothing is active
+00:14 +17: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: settingsFromConfig maps config fields
+00:14 +18: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/download_notification_service_test.dart: episodeDownloadKey is stable per rendition
+00:14 +19: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/external_player_test.dart
+00:15 +19: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/external_player_test.dart: opens an existing file through the platform channel
+00:15 +20: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/services/external_player_test.dart: missing file is reported without calling the channel
+00:15 +21: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart
+00:16 +21: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: detects challenge markers in URL
+00:16 +22: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: detects challenge markers in HTML
+00:16 +23: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/clearance_detection_test.dart: normal page is not a challenge
+00:16 +24: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart
+00:16 +24: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: defaults match the specification
+00:16 +25: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: fromJson falls back and reports substitutions
+00:16 +26: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: missing keys keep defaults without substitutions
+00:16 +27: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: encode and decode roundtrip preserves values
+00:16 +28: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/domain/app_config_test.dart: empty manual clearance strings become null
+00:16 +29: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart
+00:17 +29: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: enqueue downloads, assembles and cleans up
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg0.ts attempt=1 cookie=false ua=test-ua
@@ -73,7 +73,7 @@ PaheHTTP cdn.example.com/seg0.ts status=200
 PaheHTTP cdn.example.com/seg1.ts status=200
 PaheHTTP cdn.example.com/seg2.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg2.ts status=200
-00:17 +30: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: delete removes a completed task and its file
+00:17 +30: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: delete removes a completed task and its file
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg0.ts attempt=1 cookie=false ua=test-ua
@@ -82,14 +82,14 @@ PaheHTTP cdn.example.com/seg0.ts status=200
 PaheHTTP cdn.example.com/seg1.ts status=200
 PaheHTTP cdn.example.com/seg2.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg2.ts status=200
-00:17 +31: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: keepTemp retains the task directory
+00:17 +31: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: keepTemp retains the task directory
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg0.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg1.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg0.ts status=200
 PaheHTTP cdn.example.com/seg1.ts status=200
-00:18 +32: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: AES-128 segments are decrypted before writing
+00:18 +32: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: AES-128 segments are decrypted before writing
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg0.ts attempt=1 cookie=false ua=test-ua
@@ -98,7 +98,7 @@ PaheHTTP cdn.example.com/seg0.ts status=200
 PaheHTTP cdn.example.com/key.bin attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg1.ts status=200
 PaheHTTP cdn.example.com/key.bin status=200
-00:18 +33: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: failed segment marks the task failed when autoRetry is off
+00:18 +33: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: failed segment marks the task failed when autoRetry is off
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg0.ts attempt=1 cookie=false ua=test-ua
@@ -109,104 +109,104 @@ PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg1.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg1.ts attempt=2 cookie=false ua=test-ua
-00:18 +34: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: cancel stops the task and removes its store
+00:18 +34: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: cancel stops the task and removes its store
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg0.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg1.ts attempt=1 cookie=false ua=test-ua
-00:18 +35: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: cancel works on a failed task
+00:18 +35: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: cancel works on a failed task
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg0.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg1.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg0.ts status=200
 PaheHTTP cdn.example.com/seg1.ts attempt=2 cookie=false ua=test-ua
-00:18 +36: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: resume downloads only missing or corrupt segments
+00:18 +36: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: resume downloads only missing or corrupt segments
 PaheHTTP cdn.example.com/playlist.m3u8 attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/playlist.m3u8 status=200
 PaheHTTP cdn.example.com/seg1.ts attempt=1 cookie=false ua=test-ua
 PaheHTTP cdn.example.com/seg1.ts status=200
-00:18 +37: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: restore demotes mid-flight tasks to paused
-00:18 +38: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart
-00:19 +38: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: JsPacker unpacks a classic p.a.c.k.e.r payload
-00:19 +39: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: JsPacker leaves unpacked text untouched
-00:19 +40: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 finds a direct m3u8 URL
-00:19 +41: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 unwraps an escaped eval string
-00:19 +42: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 falls back to a source tag
-00:19 +43: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 returns null when nothing is found
-00:19 +44: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 ensureExtractable throws ExtractionException
-00:19 +45: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart
-00:20 +45: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: attaches clearance cookie and captured UA
+00:18 +37: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/download_repository_test.dart: restore demotes mid-flight tasks to paused
+00:18 +38: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart
+00:19 +38: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: JsPacker unpacks a classic p.a.c.k.e.r payload
+00:19 +39: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: JsPacker leaves unpacked text untouched
+00:19 +40: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 finds a direct m3u8 URL
+00:19 +41: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 unwraps an escaped eval string
+00:19 +42: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 falls back to a source tag
+00:19 +43: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 returns null when nothing is found
+00:19 +44: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/kwik_extractor_test.dart: KwikExtractor.extractM3u8 ensureExtractable throws ExtractionException
+00:19 +45: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart
+00:20 +45: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: attaches clearance cookie and captured UA
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:20 +46: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: 403 invalidates clearance and raises ChallengeRequired
+00:20 +46: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: 403 invalidates clearance and raises ChallengeRequired
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP 403 body: {}
-00:20 +47: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: challenge HTML body raises ChallengeRequired
+00:20 +47: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: challenge HTML body raises ChallengeRequired
 PaheHTTP animepahe.pw/ attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/ status=200
-00:20 +48: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: retries 5xx and succeeds without resending cookie twice
+00:20 +48: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: retries 5xx and succeeds without resending cookie twice
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api attempt=2 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api attempt=3 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:20 +49: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: does not retry 404
+00:20 +49: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: does not retry 404
 PaheHTTP animepahe.pw/missing attempt=1 cookie=true ua=test-user-agent
-00:20 +50: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: honors retry-after on 429
+00:20 +50: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: honors retry-after on 429
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api attempt=2 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:20 +51: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: invalid JSON raises ParseException
+00:20 +51: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: invalid JSON raises ParseException
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
-00:20 +52: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: custom UA overrides clearance without sending its cookie
+00:20 +52: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: custom UA overrides clearance without sending its cookie
 PaheHTTP kwik.si/e/abc attempt=1 cookie=false ua=custom-ua
 PaheHTTP kwik.si/e/abc status=200
-00:20 +53: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: routes site and kwik hosts through the browser transport
+00:20 +53: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/pahe_http_client_test.dart: routes site and kwik hosts through the browser transport
 PaheHTTP animepahe.pw/api attempt=1 cookie=true ua=test-user-agent
 PaheHTTP animepahe.pw/api status=200
 PaheHTTP kwik.cx/e/abc attempt=1 cookie=true ua=test-user-agent
 PaheHTTP kwik.cx/e/abc status=200
 PaheHTTP cdn.example.com/file.ts attempt=1 cookie=true ua=test-user-agent
 PaheHTTP cdn.example.com/file.ts status=200
-00:20 +54: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart
-00:21 +54: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: stores and returns values within the TTL
-00:21 +55: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: expires entries after the TTL and evicts them
-00:21 +56: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: invalidate removes one key or everything
-00:21 +57: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart
-00:21 +57: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: initialize writes a spec-shaped manifest
-00:22 +58: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: writeSegment renames atomically and records plaintext checksum
-00:22 +59: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: missingOrCorrupt reports missing, failed and corrupt segments
-00:22 +60: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: truncated segment is detected by checksum
-00:22 +61: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: readAllSegments concatenates in order or throws when missing
-00:22 +62: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: deleteTask removes the whole task directory
-00:22 +63: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: TaskRegistry round-trips tasks through atomic writes
-00:22 +64: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: TaskRegistry corrupt registry yields empty list instead of crashing
-00:22 +65: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart
-00:22 +65: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: ensureClearance throws when nothing is stored
-00:22 +66: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: saveFromWebView stores a non-manual clearance
-00:22 +67: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry wins over WebView capture without force
-00:22 +68: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: forced WebView capture replaces the manual entry
-00:22 +69: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: clearance expires after the TTL
-00:22 +70: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: invalidate drops stored clearance
-00:22 +71: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry requires both fields
-00:22 +72: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart
-00:23 +72: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch parses anime items with metadata
-00:23 +73: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch skips items without a session
-00:23 +74: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch returns empty list when data is missing
-00:23 +75: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (setUpAll)
-00:23 +75: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage maps pagination and totals
-00:23 +76: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage uses the anime block for metadata
-00:23 +77: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage keeps both audio variants and heuristics
-00:23 +78: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage play url and title handling
-00:23 +79: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (tearDownAll)
-00:23 +79: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons parses kwik buttons with audio and fansub
-00:23 +80: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons returns empty when menu missing
-00:23 +81: loading /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart
-00:24 +81: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: missing file yields defaults
-00:24 +82: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save then load roundtrips values
-00:24 +83: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save leaves no temporary file behind
-00:24 +84: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: corrupt file yields defaults and logs
-00:24 +85: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: invalid keys are substituted and logged
-00:24 +86: /home/jjjarder/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: newer schema version is tolerated
+00:20 +54: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart
+00:21 +54: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: stores and returns values within the TTL
+00:21 +55: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: expires entries after the TTL and evicts them
+00:21 +56: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/ttl_cache_test.dart: invalidate removes one key or everything
+00:21 +57: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart
+00:21 +57: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: initialize writes a spec-shaped manifest
+00:22 +58: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: writeSegment renames atomically and records plaintext checksum
+00:22 +59: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: missingOrCorrupt reports missing, failed and corrupt segments
+00:22 +60: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: truncated segment is detected by checksum
+00:22 +61: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: readAllSegments concatenates in order or throws when missing
+00:22 +62: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: deleteTask removes the whole task directory
+00:22 +63: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: TaskRegistry round-trips tasks through atomic writes
+00:22 +64: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/segment_store_test.dart: TaskRegistry corrupt registry yields empty list instead of crashing
+00:22 +65: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart
+00:22 +65: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: ensureClearance throws when nothing is stored
+00:22 +66: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: saveFromWebView stores a non-manual clearance
+00:22 +67: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry wins over WebView capture without force
+00:22 +68: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: forced WebView capture replaces the manual entry
+00:22 +69: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: clearance expires after the TTL
+00:22 +70: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: invalidate drops stored clearance
+00:22 +71: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/cloudflare_repository_test.dart: manual entry requires both fields
+00:22 +72: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart
+00:23 +72: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch parses anime items with metadata
+00:23 +73: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch skips items without a session
+00:23 +74: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseSearch returns empty list when data is missing
+00:23 +75: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (setUpAll)
+00:23 +75: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage maps pagination and totals
+00:23 +76: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage uses the anime block for metadata
+00:23 +77: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage keeps both audio variants and heuristics
+00:23 +78: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage play url and title handling
+00:23 +79: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseReleasePage (tearDownAll)
+00:23 +79: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons parses kwik buttons with audio and fansub
+00:23 +80: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/animepahe_parser_test.dart: parseResolutionButtons returns empty when menu missing
+00:23 +81: loading /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart
+00:24 +81: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: missing file yields defaults
+00:24 +82: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save then load roundtrips values
+00:24 +83: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: save leaves no temporary file behind
+00:24 +84: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: corrupt file yields defaults and logs
+00:24 +85: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: invalid keys are substituted and logged
+00:24 +86: /home/user/Desktop/PROJECT_with_deps/flutter_pahebatcher/test/data/config_repository_test.dart: newer schema version is tolerated
 00:24 +87: All tests passed!
