@@ -36,6 +36,8 @@ class DownloadNotificationService {
 
   DateTime? _lastUpdate;
   String? _lastText;
+  String? _pendingText;
+  Timer? _pendingTimer;
 
   Future<void> _opLock = Future<void>.value();
 
@@ -111,8 +113,22 @@ class DownloadNotificationService {
     final now = _clock();
     final last = _lastUpdate;
     if (!force && last != null && now.difference(last) < minUpdateInterval) {
+      // Trailing-edge debounce (audit N30): defer instead of dropping so
+      // the notification never freezes on a stale line.
+      _pendingText = text;
+      _pendingTimer ??= Timer(minUpdateInterval, () {
+        final pending = _pendingText;
+        _pendingTimer = null;
+        _pendingText = null;
+        if (pending != null && pending != _lastText) {
+          unawaited(_push(pending, force: true));
+        }
+      });
       return;
     }
+    _pendingTimer?.cancel();
+    _pendingTimer = null;
+    _pendingText = null;
     final result = await FlutterForegroundTask.updateService(
       notificationText: text,
     );

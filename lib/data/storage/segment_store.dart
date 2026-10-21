@@ -252,7 +252,7 @@ class SegmentStore {
 
   /// Concatenated decrypted bytes in index order. Throws if any file is
   /// missing.
-  Future<List<int>> readAllSegments(int totalSegments) async {
+  Future<Uint8List> readAllSegments(int totalSegments) async {
     final builder = BytesBuilder(copy: false);
     for (var index = 0; index < totalSegments; index++) {
       final file = segmentFile(index);

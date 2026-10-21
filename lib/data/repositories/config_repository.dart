@@ -75,7 +75,7 @@ class ConfigRepository {
       await directory.create(recursive: true);
     }
 
-    final temp = File('${file.path}.tmp');
+    final temp = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
     await temp.writeAsString(config.encode(), flush: true);
     await temp.rename(file.path);
   }

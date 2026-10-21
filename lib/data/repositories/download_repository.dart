@@ -922,7 +922,10 @@ class DefaultDownloadRepository implements DownloadRepository {
     SegmentManifest manifest,
   ) async {
     final ts = await store.readAllSegments(manifest.totalSegments);
-    final mp4 = await _remux(Uint8List.fromList(ts));
+    // Pass bytes directly; BytesBuilder.takeBytes() already returns
+    // Uint8List. The previous Uint8List.fromList copy doubled peak memory
+    // (audit D-17).
+    final mp4 = await _remux(ts);
     if (mp4.isEmpty) {
       throw const StorageException('Remux produced an empty MP4');
     }
