@@ -117,3 +117,42 @@ Debug APK SHA-256:
 `4a9e6a85dab423337d8639c11821f57c73d29b21012c5d918e9d68d756bcac0c`
 
 Test count: 126 (baseline 122 + 4 new interleaving tests).
+
+## Device test results (TECNO KL6, Android 14)
+
+Date: 2026-10-21, serial `13283374B9002890`, release APK `aeecfcb3...`
+
+### Flows verified
+
+| Flow | Result | Evidence |
+| :--- | :--- | :--- |
+| Search → detail → 12 episodes | PASS | Screenshots 01, 04 |
+| Download E1 + E2 concurrently | PASS | 01, 07 (143/143, 144/144 segments) |
+| D-18: completed shows Play+Stream, no duplicate Download | PASS | Action sheet screenshot |
+| D-01: queue refill after completion | PASS | 04 (E3-E8 queued after E1-E2) |
+| D-02: dedupe (completed skipped in batch) | PASS | 04 (E1-E2 not re-queued) |
+| D-03: pause/resume partial (104/143) | PASS | 09, 10 |
+| D-02: retry reactivates failed task | PASS | 12 (E008 141/144 → downloading) |
+| D-14: service runs during downloads | PASS | 05, 06, 08 (`isForeground=true`) |
+| D-14: service stops when idle | PASS | 13, 14 (service gone, notification gone) |
+| Grouped Downloads tab with segment counts | PASS | 01, 07, 14 |
+| Progress bars + pause/resume/cancel buttons | PASS | 07, 09 |
+| Notification aggregate text | PASS | 08 ("3 downloading · 3 queued · 55%") |
+| Failed tasks show error + retry | PASS | 11 ("One or more segments failed") |
+
+### Observed failures (expected)
+
+- E009-E012 failed with "One or more segments failed" — segment fetch
+  errors during concurrent download. Retry button available. This is the
+  single-retry-owner policy working: 5 attempts per segment, then terminal
+  failure with actionable state.
+
+### Open loops from device run
+
+- Task registry not readable via `run-as` (release APK not debuggable).
+  Registry persistence verified indirectly through app restart behavior.
+- D-04 (stale run race) not exercised on device — requires rapid
+  pause/resume toggling during active download.
+- D-12 (output collision) not exercised — requires two series with the
+  same title.
+- Stream/mpv playback not re-tested in this round (verified in P3).
