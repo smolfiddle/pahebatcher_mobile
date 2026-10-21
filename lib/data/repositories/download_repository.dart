@@ -48,6 +48,11 @@ abstract class DownloadRepository {
   /// are demoted to `paused` so the UI can offer resume (FR-5.8).
   Future<void> restore();
 
+  /// Validates completed outputs against the filesystem. Tasks whose file was
+  /// deleted outside the app are marked `failed`. Returns the number of tasks
+  /// that changed state.
+  Future<int> validateOutputs();
+
   Future<void> dispose();
 }
 
@@ -468,6 +473,31 @@ class DefaultDownloadRepository implements DownloadRepository {
     await _persist();
     _emit();
     schedule();
+  }
+
+  @override
+  Future<int> validateOutputs() async {
+    var changed = 0;
+    final tasks = _tasks.values.toList();
+    for (final task in tasks) {
+      if (task.state != TaskState.completed) continue;
+      final output = task.outputPath;
+      if (output == null) continue;
+      if (output.scheme == 'content') continue; // MediaStore URI, skip
+      final file = File(output.toFilePath());
+      if (await file.exists() && await file.length() > 0) continue;
+      _tasks[task.taskId] = task.copyWith(
+        state: TaskState.failed,
+        lastError: 'File deleted outside app',
+        updatedAt: _clock(),
+      );
+      changed++;
+    }
+    if (changed > 0) {
+      await _persist();
+      _emit();
+    }
+    return changed;
   }
 
   DownloadTask _preferCanonical(DownloadTask a, DownloadTask b) {

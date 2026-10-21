@@ -686,4 +686,49 @@ void main() {
 
     await repo.dispose();
   });
+
+  test('validateOutputs marks deleted files as failed', () async {
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    final output = File(done.outputPath!.toFilePath());
+    expect(await output.exists(), isTrue);
+
+    await output.delete();
+    final changed = await repo.validateOutputs();
+
+    expect(changed, 1);
+    expect(repo.tasks.single.state, TaskState.failed);
+    expect(repo.tasks.single.lastError, 'File deleted outside app');
+    await repo.dispose();
+  });
+
+  test('validateOutputs keeps valid completed tasks', () async {
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    final changed = await repo.validateOutputs();
+
+    expect(changed, 0);
+    expect(repo.tasks.single.state, TaskState.completed);
+    await repo.dispose();
+  });
 }

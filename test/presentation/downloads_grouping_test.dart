@@ -33,9 +33,7 @@ DownloadTask task({
 }
 
 void main() {
-  testWidgets('downloads are grouped by series and can collapse', (
-    tester,
-  ) async {
+  testWidgets('downloads are grouped by series', (tester) async {
     final tasks = [
       task(
         id: '1',
@@ -74,20 +72,35 @@ void main() {
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('download-group-bleach')), findsOneWidget);
-    expect(find.byKey(const ValueKey('download-task-1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('download-task-2')), findsOneWidget);
     expect(
       find.text('2 downloads \u00b7 1 done \u00b7 1 active'),
       findsOneWidget,
     );
+  });
 
-    await tester.tap(find.text('2 downloads \u00b7 1 done \u00b7 1 active'));
+  testWidgets('series row shows delete button', (tester) async {
+    final tasks = [
+      task(
+        id: '1',
+        title: 'Tokyo Ghoul',
+        episode: 1,
+        state: TaskState.completed,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          downloadsProvider.overrideWith((ref) => Stream.value(tasks)),
+        ],
+        child: const MaterialApp(home: DownloadsScreen()),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(
-      find.byKey(const ValueKey('download-task-1')).hitTestable(),
-      findsNothing,
+      find.byKey(const ValueKey('delete-series-tokyo ghoul')),
+      findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('download-group-bleach')), findsOneWidget);
   });
 }

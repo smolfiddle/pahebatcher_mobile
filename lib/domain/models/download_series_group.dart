@@ -1,3 +1,4 @@
+import 'anime.dart';
 import 'download_task.dart';
 
 class DownloadSeriesGroup {
@@ -12,6 +13,20 @@ class DownloadSeriesGroup {
   final String title;
   final String? posterUrl;
   final List<DownloadTask> tasks;
+
+  /// Reconstructs an [Anime] from the first task in this group so the series
+  /// detail page can navigate to [AnimeDetailScreen].
+  Anime get anime {
+    final first = tasks.first;
+    return Anime(
+      sessionId: first.animeSessionId,
+      title: first.animeTitle,
+      pageUrl: Uri.parse(
+        'https://animepahe.pw/anime/${first.animeSessionId}',
+      ),
+      posterUrl: posterUrl ?? first.posterUrl,
+    );
+  }
 
   int get completedCount =>
       tasks.where((task) => task.state == TaskState.completed).length;
