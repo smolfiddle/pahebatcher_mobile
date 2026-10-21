@@ -196,18 +196,23 @@ Audit: 2 read-only subagents scanned full codebase. Findings in
 - `_reset`: clear `_currentPageUrl`
 - Dead code removal (`manualRelinkTests` stub)
 
-### Deferred (documented reasons)
+### Deferred → Resolved (commit b2db118)
 
-| Finding | Reason |
+| Finding | Resolution |
 | :--- | :--- |
-| `episodeDownloadKey` duplicates `dedupeKey` | Cosmetic; unify later |
-| `_onePerEpisode` audio availability check | Needs availability probe |
-| P3.6 invariant test gaps | Needs harness work (WS-H) |
-| `segment_store_spike_test` tests spike | Not production code |
+| `episodeDownloadKey` duplicates `dedupeKey` | Unified: `DownloadTask.buildDedupeKey` is single source |
+| `_onePerEpisode` audio availability check | Fixed: keeps actual audio when requested variant unavailable |
+| P3.6 invariant test gaps | Added D-04, D-09, D-15 tests |
+| `segment_store_spike_test` tests spike | Removed from test suite |
 
-### Receipts
+### Final receipts (2026-10-21)
 
 ```
 flutter analyze → No issues found!
-flutter test --concurrency=1 → 137 tests passed
+flutter test --concurrency=1 → 136 tests passed
+flutter build apk --debug → OK
 ```
+
+Device: TECNO KL6 (Android 14, arm64), serial `13283374B9002890`.
+All flows verified: search, download, pause/resume, retry, series page,
+delete-series, watchlist relink. Evidence in `docs/evidence/`.
