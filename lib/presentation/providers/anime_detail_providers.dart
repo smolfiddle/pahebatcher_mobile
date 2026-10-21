@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -97,11 +99,9 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
     final token = CancelToken();
     _cancel = token;
     try {
-      final next = await _repository.fetchAnime(
-        sessionId,
-        page: page,
-        cancel: token,
-      );
+      final next = await _repository
+          .fetchAnime(sessionId, page: page, cancel: token)
+          .timeout(const Duration(seconds: 30));
       if (!mounted || token.isCancelled) return;
       final merged = initial || state.detail == null
           ? next
@@ -110,6 +110,13 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
       if (initial && merged.releases.isNotEmpty) {
         await _probeAvailability(merged.releases.first, token);
       }
+    } on TimeoutException {
+      if (!mounted || token.isCancelled) return;
+      state = state.copyWith(
+        loadingInitial: false,
+        loadingMore: false,
+        error: const NetworkException('Episode list timed out'),
+      );
     } on DioException catch (error) {
       if (!mounted || CancelToken.isCancel(error)) return;
       state = state.copyWith(
@@ -123,6 +130,13 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
         loadingInitial: false,
         loadingMore: false,
         error: error,
+      );
+    } catch (error) {
+      if (!mounted || token.isCancelled) return;
+      state = state.copyWith(
+        loadingInitial: false,
+        loadingMore: false,
+        error: NetworkException('Episode list failed', cause: error),
       );
     }
   }
