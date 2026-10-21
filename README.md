@@ -265,16 +265,24 @@ dart format .
 
 ---
 
-## Evidence
+## Documentation
+
+| Document | Description |
+| :--- | :--- |
+| [`spec_flutter_pahebatcher.md`](spec_flutter_pahebatcher.md) | **Source of truth** — full technical specification |
+| [`docs/specs/spec_download_reliability_handoff.md`](docs/specs/spec_download_reliability_handoff.md) | Download reliability handoff spec (defect register, invariants, workstreams) |
+| [`docs/AUDIT_SWARM_2026-10-21.md`](docs/AUDIT_SWARM_2026-10-21.md) | Audit swarm findings (36 new defects from codebase scan) |
+| [`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`](docs/DOWNLOAD_RELIABILITY_EVIDENCE.md) | Reliability + hardening evidence (decisions, tests, device results) |
+
+### Phase Evidence
 
 Device testing evidence (TECNO KL6, Android 14) lives in [`docs/evidence/`](docs/evidence/).
-Phase documents:
+
 - [`docs/P0_EVIDENCE.md`](docs/P0_EVIDENCE.md) — Spike audit
 - [`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md) — Foundation
 - [`docs/P2_EVIDENCE.md`](docs/P2_EVIDENCE.md) — Scraping & clearance
 - [`docs/P3_EVIDENCE.md`](docs/P3_EVIDENCE.md) — Download engine
 - [`docs/P3_5_EVIDENCE.md`](docs/P3_5_EVIDENCE.md) — Utility slices
-- [`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`](docs/DOWNLOAD_RELIABILITY_EVIDENCE.md) — Reliability + hardening
 
 ---
 

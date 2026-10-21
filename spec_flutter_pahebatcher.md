@@ -1173,7 +1173,7 @@ the loopback proxy's re-resolve path. T-8 and T-9 are removed from the exit
 criteria. Risk R4 (media_kit HLS track-switch bugs) is retired.
 
 **P3.6 amendment 2026-10-21 (developer).** P3.6 covers the download
-reliability fix round driven by `spec_download_reliability_handoff.md` and
+reliability fix round driven by `docs/specs/spec_download_reliability_handoff.md` and
 `docs/AUDIT_SWARM_2026-10-21.md`. Deliverables: `RunToken` generation
 fencing, coalesced scheduler with refill, content-key dedupe with
 `EnqueueOutcome`, serialized persistence (registry writer queue, manifest
