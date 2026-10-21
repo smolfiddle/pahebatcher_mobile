@@ -1,0 +1,39 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{b46ea8f u0 com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0}
+    intent={cmp=com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0}
+    packageName=com.pahebatcher.pahebatcher
+    processName=com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0
+    baseDir=/data/app/~~49OgcCbP2MT6uunC6QpQrQ==/com.google.android.webview-DmTy_tcfvWBXFj5GqF-uIA==/base.apk
+    dataDir=/data/user/0/com.google.android.webview
+    app=ProcessRecord{ef197f2 10102:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a378i140}
+    isolationHostProc=ProcessRecord{ef197f2 10102:com.google.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:0/u0a378i140}
+    mAllowWhileInUsePermissionInFgsReason=PROC_STATE_TOP
+    allowUiJobScheduling=false
+    recentCallingPackage=com.pahebatcher.pahebatcher
+    recentCallingUid=10378
+    allowStartForeground=PROC_STATE_TOP
+    startForegroundCount=0
+    infoAllowStartForeground=[callingPackage: com.pahebatcher.pahebatcher; callingUid: 10378; uidState: TOP ; uidBFSL: [BFSL]; intent: Intent { cmp=com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0 (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<f82e52e android.intent.action.MY_PACKAGE_REPLACED/u0,reasonCode:PACKAGE_REPLACED,duration:20000,callingUid:1000>; targetSdkVersion:37; callerTargetSdkVersion:34; startForegroundCount:0; bindFromPackage:null: isBindService:true]
+    createTime=-23m36s805ms startingBgTimeout=--
+    lastActivity=-23m36s459ms restartTime=-23m36s666ms createdFromFg=true
+    Bindings:
+    * IntentBindRecord{daeab92 CREATE}:
+      intent={cmp=com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0}
+      binder=android.os.BinderProxy@91b963
+      requested=true received=true hasBound=true doRebind=false
+      * Client AppBindRecord{a1a4960 ProcessRecord{d45b0be 5652:com.pahebatcher.pahebatcher/u0a378}}
+        Per-process Connections:
+          ConnectionRecord{974c32d u0 CR IMP com.pahebatcher.pahebatcher com.pahebatcher.pahebatcher 10378 ST:541344ms com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:@837f644 flags=0x80000041}
+          ConnectionRecord{a7d413e u0 CR WPRI com.pahebatcher.pahebatcher com.pahebatcher.pahebatcher 10378 ST:541675ms com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:@4944df9 flags=0x80000021}
+    All Connections:
+      ConnectionRecord{a7d413e u0 CR WPRI com.pahebatcher.pahebatcher com.pahebatcher.pahebatcher 10378 ST:541675ms com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:@4944df9 flags=0x80000021}
+      ConnectionRecord{974c32d u0 CR IMP com.pahebatcher.pahebatcher com.pahebatcher.pahebatcher 10378 ST:541344ms com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:@837f644 flags=0x80000041}
+
+  Connection bindings to services:
+  * ConnectionRecord{a7d413e u0 CR WPRI com.pahebatcher.pahebatcher com.pahebatcher.pahebatcher 10378 ST:541675ms com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:@4944df9 flags=0x80000021}
+    binding=AppBindRecord{a1a4960 com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:com.pahebatcher.pahebatcher}
+    conn=android.os.BinderProxy@4944df9 flags=0x80000021
+  * ConnectionRecord{974c32d u0 CR IMP com.pahebatcher.pahebatcher com.pahebatcher.pahebatcher 10378 ST:541344ms com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:@837f644 flags=0x80000041}
+    binding=AppBindRecord{a1a4960 com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0:com.pahebatcher.pahebatcher}
+    conn=android.os.BinderProxy@837f644 flags=0x80000041

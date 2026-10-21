@@ -1,0 +1,40 @@
+    NotificationRecord(0x052397b7: pkg=com.pahebatcher.pahebatcher user=UserHandle{0} id=1000 tag=null importance=2 key=0|com.pahebatcher.pahebatcher|1000|null|10378: Notification(channel=pahebatcher_downloads shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0x6a color=0x00000000 vis=PUBLIC))
+      uid=10378 userId=0
+      opPkg=com.pahebatcher.pahebatcher
+      icon=Icon(typ=RESOURCE pkg=com.pahebatcher.pahebatcher id=0x7f0d0000)
+      flags=0x6a
+      originalFlags=0x4a
+      pri=0
+      key=0|com.pahebatcher.pahebatcher|1000|null|10378
+      seen=false
+      groupKey=0|com.pahebatcher.pahebatcher|1000|null|10378
+      notification=
+            fullscreenIntent=null
+            contentIntent=PendingIntent{e179c43: PendingIntentRecord{2919167 com.pahebatcher.pahebatcher startActivity (allowlist: 9818599:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            deleteIntent=PendingIntent{7c22c0: PendingIntentRecord{5ce9126 com.pahebatcher.pahebatcher broadcastIntent (allowlist: 9818599:+30s0ms/0/NOTIFICATION_SERVICE/NotificationManagerService)}}
+            number=0
+            groupAlertBehavior=0
+            when=1792568115958
+            tickerText=null
+            vis=1
+            contentView=null
+            bigContentView=null
+            headsUpContentView=null
+            color=0x00000000
+            timeout=unknown
+            extras={
+                android.title=String (PaheBatcher downloads)
+                android.reduced.images=Boolean (true)
+                android.subText=null
+                android.template=String (android.app.Notification$BigTextStyle)
+                android.text=String (3 downloading · 3 queued · 60%)
+                android.appInfo=ApplicationInfo (ApplicationInfo{7f17bf9 com.pahebatcher.pahebatcher})
+                android.showWhen=Boolean (false)
+                android.bigText=null
+                android.title.big=null
+            }
+      publicNotification=
+            None
+      stats=SingleNotificationStats{posttimeElapsedMs=104439474, posttimeToFirstClickMs=-1, posttimeToDismissMs=-1, airtimeCount=0, airtimeMs=0, currentAirtimeStartElapsedMs=-1, airtimeExpandedMs=0, posttimeToFirstVisibleExpansionMs=-1, currentAirtimeExpandedStartElapsedMs=-1, requestedImportance=3, naturalImportance=2, isNoisy=false}
+      mContactAffinity=0.0
+      mRecentlyIntrusive=false

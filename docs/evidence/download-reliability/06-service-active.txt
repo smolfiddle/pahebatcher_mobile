@@ -1,0 +1,3 @@
+  * ServiceRecord{b46ea8f u0 com.pahebatcher.pahebatcher/org.chromium.content.app.SandboxedProcessService0:0}
+  * ServiceRecord{cc4ed9a u0 com.pahebatcher.pahebatcher/com.pravera.flutter_foreground_task.service.ForegroundService}
+    isForeground=true foregroundId=1000 types=00000001 foregroundNoti=Notification(channel=pahebatcher_downloads shortcut=null contentView=null vibrate=null sound=null defaults=0x0 flags=0x6a color=0x00000000 vis=PUBLIC)
