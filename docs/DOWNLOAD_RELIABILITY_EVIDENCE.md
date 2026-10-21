@@ -156,3 +156,58 @@ Date: 2026-10-21, serial `13283374B9002890`, release APK `aeecfcb3...`
 - D-12 (output collision) not exercised — requires two series with the
   same title.
 - Stream/mpv playback not re-tested in this round (verified in P3).
+
+## P6 Hardening — Audit Swarm Fix Round (2026-10-21)
+
+Audit: 2 read-only subagents scanned full codebase. Findings in
+`docs/AUDIT_SWARM_2026-10-21.md` (P3.6 round) and the 3-commit fix round below.
+
+### Fixes applied (commits 911ec18, 7a76c04, dedebc5)
+
+**Critical (4):**
+- `watchlist_entry.matches`: sessionId-first matching (same-title collision)
+- `DownloadSeriesScreen`: watches `downloadsProvider` for live updates
+- `watchlist_screen.relink`: try/finally dialog always pops
+- `anime_detail_screen._stream`: try/finally dialog always pops
+
+**High (9):**
+- `.owner` sidecar written at rename (D7 collision detection active)
+- `dispose` skips `keepTemp` stores (cross-restart resume preserved)
+- `toFilePath` guarded on non-file scheme (restore/validateOutputs/_remove)
+- `validateOutputs` guards `UnsupportedError`
+- Completed-without-output marked failed on restore
+- `task_registry` backs up corrupt file before next save
+- `download_providers` awaits config load (`outputDir` respected)
+- Batch download loads all pages before queuing
+- `DownloadSeriesGroup.animeSessionId` getter added
+
+**Medium (15+):**
+- `resume`: don't block on `running`; scheduler waits for old run exit
+- `watchTask`: defer initial add to `scheduleMicrotask` (fixes `firstWhere` race)
+- Fingerprint includes host in hash
+- `segment_store.reset`: drain `_inFlight` before wipe
+- Notification debounce re-enters operation lock
+- `describe` filters by `isRunnable`
+- `loadMore` preserves `audioAvailability` via `copyWith`
+- Shared `taskStateLabel` + `playDownloadedFile` helpers
+
+**Low (5):**
+- `_returnToSite`: skip media wait when already at site origin
+- `_reset`: clear `_currentPageUrl`
+- Dead code removal (`manualRelinkTests` stub)
+
+### Deferred (documented reasons)
+
+| Finding | Reason |
+| :--- | :--- |
+| `episodeDownloadKey` duplicates `dedupeKey` | Cosmetic; unify later |
+| `_onePerEpisode` audio availability check | Needs availability probe |
+| P3.6 invariant test gaps | Needs harness work (WS-H) |
+| `segment_store_spike_test` tests spike | Not production code |
+
+### Receipts
+
+```
+flutter analyze → No issues found!
+flutter test --concurrency=1 → 137 tests passed
+```

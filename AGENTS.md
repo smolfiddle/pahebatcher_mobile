@@ -4,17 +4,19 @@ The specification file `spec_flutter_pahebatcher.md` is the source of truth.
 Read it before any implementation work. If reality contradicts it, stop and
 ask; spec amendments are deliberate and attributed, never silent.
 
-Current stage: Phase 3.6 (download reliability) implemented and device-tested
-on a physical TECNO KL6 (Android 14). P3.5 added manual watchlist and grouped
+Current stage: P3.6 (download reliability) + P5 (watchlist relinking,
+downloads UX) + P6 hardening (audit fixes) implemented and device-tested on a
+physical TECNO KL6 (Android 14). P3.5 added manual watchlist and grouped
 Downloads. P3.6 added scheduler/run-token lifecycle, content-key dedupe,
 serialized persistence, playlist fingerprint, single retry owner, and
-transport fixes. In-app `media_kit` playback is descoped permanently
-(2026-10-21): external player is the product decision. Phase 3 is
-developer-verified and accepted; T-10 waived. Evidence:
-`docs/P0_EVIDENCE.md` through `docs/P3_5_EVIDENCE.md` and
-`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`. P3.6 does not include P5 watchlist
-reconciliation or export. Spec 8.2 and 8.6 carry approved transport/referer
-amendments; 8.4 carries the external-player and P4-descoping amendments.
+transport fixes. P5 added session ID relinking, deleted-file detector, series
+delete, and local-only series page. P6 fixed 30+ audit findings. In-app
+`media_kit` playback is descoped permanently (2026-10-21): external player is
+the product decision. Phase 3 is developer-verified and accepted; T-10 waived.
+Evidence: `docs/P0_EVIDENCE.md` through `docs/P3_5_EVIDENCE.md` and
+`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`. Spec 8.2 and 8.6 carry approved
+transport/referer amendments; 8.4 carries the external-player and
+P4-descoping amendments.
 
 ## Non-negotiables
 
