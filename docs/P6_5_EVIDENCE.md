@@ -65,7 +65,15 @@ No issues found!
 
 flutter test --concurrency=1
 +145: All tests passed!   (baseline 139 + 6 new)
+
+flutter build apk --release --target-platform android-arm64
+Built build/app/outputs/flutter-apk/app-release.apk (23.7MB)
+APK SHA-256: 0d70be3e900625317b2736728bc27c279071a630966f505e081e9da70c831c37
 ```
+
+JS receipt (PERF-05): the new `_bytesScript`/`_imageScript` bodies pass
+`node --check` syntax validation (Node v22.23.4); runtime behavior verifies
+on device.
 
 Baseline before the round: analyzer clean, 139 tests (recorded at v1.0.1).
 
