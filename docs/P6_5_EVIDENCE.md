@@ -77,13 +77,40 @@ on device.
 
 Baseline before the round: analyzer clean, 139 tests (recorded at v1.0.1).
 
+## Device verification (TECNO KL6, Android 14, serial 13283374B9002890)
+
+Date: 2026-11-01, release APK `0d70be3e...`, installed over v1.0.1.
+Cloudflare clearance had expired; the in-app challenge flow re-solved it
+and search recovered — capture path intact.
+
+| Flow | Result | Evidence |
+| :--- | :--- | :--- |
+| Search + posters through the new FileReader image bridge | PASS | `docs/evidence/pagination_fix/` sibling screenshots: 12_p65_search_ok.png (all posters render) |
+| PERF-05: downloads through the blob/FileReader byte bridge | PASS | E001+E002 queued at 360p, both completed 146/146 segments in <60s; `E001 - SUB.mp4` 36,216,700 B, `E002 - SUB.mp4` 33,137,655 B + poster.jpg published to `Download/PaheBatcher/Fullmetal Alchemist/` |
+| PERF-01: settings change during active downloads | PASS | With 4 tasks active, quality changed 360p→480p; tab stayed `4 active`, E004 continued 68→91/145 with pre-change state intact (pre-fix: dispose wiped every store) |
+| PERF-02: browse during downloads | PASS | "Naruto" search returned results in ~10s with 4 downloads pulling segments (pre-fix: site requests froze behind the whole queue) |
+| Retry/reactivate + resume | PASS | Failed tasks reactivated at preserved progress (E003 resumed 93/145, E004 91/145 kept) |
+| Improved failure messages (ARCH-09) | PASS | Failed task showed the exact failing CDN URL instead of a generic message |
+| D-14 service lifecycle | PASS | Foreground service stopped when the queue drained; notification gone |
+| Concurrent CDN failures under load | observed | 2 of 4 concurrent tasks hit transient vault-*.uwucdn.top errors (same class as the P3.6 device round, single-retry-owner policy surfacing them honestly); retry recovered |
+
+Cleanup: all 6 test tasks deleted via series delete; MediaStore MP4s
+removed; the series' `poster.jpg` remained after delete (poster is not
+task-owned — pre-existing minor gap, noted below) and was removed
+manually. Storage restored to 12 GB free; settings restored (720p, SUB).
+
+### New minor gap observed
+
+- Series delete removes each task's MediaStore entry but not the series
+  `poster.jpg` (the poster is published per-episode but owned by no
+  task). Cosmetic orphan; candidate for the next hardening pass.
+
 ## Open loops
 
-- Device verification of PERF-02/PERF-05 (transport drain signal and the
-  blob/FileReader JS bridge) on the TECNO KL6: batch download with
-  concurrent browsing, and mpv streaming. Both touch the most fragile
-  class in the codebase and their unit coverage is still zero
-  (ARCH-13 remainder).
+- mpv streaming through the proxy (PERF-02's streaming half) was not
+  re-exercised this round; the proxy path is unchanged from P3 and the
+  byte-bridge change it shares was verified by the download flows above.
+- WebView transport unit coverage is still zero (ARCH-13 remainder).
 - Performance numbers: the handoff §8.4 measurement set (manifest-write
   count, resume-scan wall clock, peak RSS, UI rebuild count, segment
   concurrency) still has no recorded baseline. This round's perf claims
