@@ -455,6 +455,17 @@ the episode action sheet.
 | FR-8.3 | The watchlist SHALL remember deleted episodes and not re-download them unless explicitly requested. |
 | FR-8.4 | Watchlist entries SHALL survive anime session-ID rotation via title/URL relinking.                  |
 
+**Descope amendment 2026-10-31 (developer).** FR-8.2 and FR-8.3 are
+descoped. The watchlist stays a manual bookmark list with session-ID
+relinking (FR-8.1, FR-8.4, both shipped). Rationale: episode discovery is
+owned by dedicated external trackers (e.g. Anilist); an in-app
+new-episode check with auto-download duplicates that role and can silently
+queue more storage than the user has. Opening a watchlist entry loads the
+live episode list through the same fetch path as search, so the manual
+refresh path is the app itself. MediaStore export (FR-11) remains the
+already-recorded README limitation: published files land in
+`Download/PaheBatcher/` directly.
+
 #### 6.9 Library / Sessions
 
 | ID     | Requirement                                                             |
@@ -888,6 +899,13 @@ a search result or tapping the bookmark button on the anime detail screen.
 New-episode reconciliation, the known/downloaded/deleted episode sets,
 auto-download, and session-ID relinking remain Phase 5 work.
 
+**Status amendment 2026-10-31 (developer).** Session-ID relinking shipped
+in P5 (title search, exact normalized-title match). Reconciliation, the
+known/downloaded/deleted episode sets, and auto-download are descoped per
+the Part 6.8 amendment of the same date and remain unimplemented by
+decision; the reconciliation design and data model above are retained as
+reference only.
+
 ---
 
 ### PART 9 — PRESENTATION LAYER
@@ -1180,6 +1198,14 @@ fencing, coalesced scheduler with refill, content-key dedupe with
 chain), playlist fingerprint, single retry owner, 403 scope fix, WebView
 reset cascade fix, assembly memory reduction. Evidence:
 `docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`.
+
+**P5 status amendment 2026-10-31 (developer).** P5 closes with session-ID
+relinking and the local series page shipped. Watchlist reconciliation,
+auto-download, and deleted-episode memory (FR-8.2, FR-8.3) are descoped —
+see the Part 6.8 amendment of the same date. MediaStore export (FR-11)
+remains the recorded README limitation. The next planned increment is the
+P6.5 hardening round on the deferred defect register (D-05, D-16, N15–N17,
+N18, N19, N33) followed by the signing-identity decision for v1.1.0.
 
 ---
 

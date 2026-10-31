@@ -262,6 +262,10 @@ dart format .
 - **Dual-audio pages** are unverified on device for most series.
 - **Export to MediaStore** is redundant (files are in `Download/PaheBatcher/`).
   Not implemented.
+- **Watchlist reconciliation** is descoped (2026-10-31): no automatic
+  new-episode checks and no auto-download. Episode discovery belongs to
+  external trackers; the watchlist stays a manual list with session
+  relinking, and opening an entry always shows the live episode list.
 
 ---
 
