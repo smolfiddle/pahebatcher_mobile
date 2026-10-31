@@ -294,7 +294,7 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-class _SliderTile extends StatelessWidget {
+class _SliderTile extends StatefulWidget {
   const _SliderTile({
     super.key,
     required this.title,
@@ -313,16 +313,43 @@ class _SliderTile extends StatelessWidget {
   final ValueChanged<int> onChanged;
 
   @override
+  State<_SliderTile> createState() => _SliderTileState();
+}
+
+class _SliderTileState extends State<_SliderTile> {
+  // Local drag state; the config write commits on release (P6.5 PERF-01) so
+  // a slider sweep is one save, not one per tick.
+  late int _value = widget.value;
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(_SliderTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_dragging && widget.value != oldWidget.value) {
+      _value = widget.value;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListTile(
-      title: Text('$title: $label'),
+      title: Text('${widget.title}: $_value'),
       subtitle: Slider(
-        value: value.toDouble(),
-        min: min.toDouble(),
-        max: max.toDouble(),
-        divisions: max - min,
-        label: label,
-        onChanged: (raw) => onChanged(raw.round()),
+        value: _value.toDouble(),
+        min: widget.min.toDouble(),
+        max: widget.max.toDouble(),
+        divisions: widget.max - widget.min,
+        label: '$_value',
+        onChanged: (raw) {
+          setState(() {
+            _dragging = true;
+            _value = raw.round();
+          });
+        },
+        onChangeEnd: (raw) {
+          setState(() => _dragging = false);
+          widget.onChanged(raw.round());
+        },
       ),
     );
   }

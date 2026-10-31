@@ -1,12 +1,14 @@
 import 'package:dio/dio.dart';
 
 import '../../domain/errors.dart';
+import '../../domain/hosts.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/audio_variant.dart';
 import '../../domain/models/stream_info.dart';
 import '../cache/ttl_cache.dart';
 import '../http/pahe_http_client.dart';
 import '../scraping/animepahe_parser.dart';
+import '../../domain/title_key.dart';
 import '../scraping/kwik_extractor.dart';
 
 abstract class AnimePaheRepository {
@@ -15,6 +17,7 @@ abstract class AnimePaheRepository {
     String sessionId, {
     int page = 1,
     CancelToken? cancel,
+    String? titleHint,
   });
   Future<StreamInfo> resolveStream(
     AnimeRelease release, {
@@ -43,14 +46,8 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
        _searchCache = searchCache,
        _parser = parser ?? const AnimePaheParser(),
        _kwik = kwik ?? KwikExtractor(),
-       _hosts =
-           hosts ?? const ['animepahe.pw', 'animepahe.com', 'animepahe.org'],
+       _hosts = hosts ?? kSiteHosts,
        _clock = clock ?? DateTime.now;
-
-  static final RegExp _kwikLinkPattern = RegExp(
-    r'''data-src=["']?(https?://kwik\.(?:si|cx|pw|gg|me|net|to|in|cc)/[ef]/\w+)["']?''',
-    caseSensitive: false,
-  );
 
   final PaheHttpClient _http;
   final TtlCache<String, List<Anime>> _searchCache;
@@ -109,6 +106,7 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     String sessionId, {
     int page = 1,
     CancelToken? cancel,
+    String? titleHint,
   }) async {
     Object? lastError;
     for (final host in _hostOrder) {
@@ -117,7 +115,11 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
         final primary = await _fetchDetail(base, sessionId, page, cancel);
         var sessions = _variantSessions[sessionId];
         if (page == 1) {
-          sessions = await _discoverSessions(primary, cancel: cancel);
+          sessions = await _discoverSessions(
+            primary,
+            titleHint: titleHint,
+            cancel: cancel,
+          );
           _variantSessions[sessionId] = sessions;
         } else {
           sessions ??= [sessionId];
@@ -136,6 +138,8 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
         _activeHost = host;
         return merged;
       } on ChallengeRequiredException {
+        rethrow;
+      } on ParseException {
         rethrow;
       } on AppException catch (error) {
         lastError = error;
@@ -167,6 +171,10 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
       return _detailFrom(json, base, sessionId, page);
     } on ChallengeRequiredException {
       rethrow;
+    } on ParseException {
+      // A body that parses but has the wrong shape will not improve on
+      // another mirror (P6.5 ARCH-02 tripwire): fail fast.
+      rethrow;
     } on AppException catch (error) {
       lastError = error;
     }
@@ -180,6 +188,8 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
       return _detailFrom(json, base, sessionId, page);
     } on ChallengeRequiredException {
       rethrow;
+    } on ParseException {
+      rethrow;
     } on AppException catch (error) {
       lastError = error;
     }
@@ -190,20 +200,29 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
 
   /// Finds the SUB and DUB sessions for the same series. AnimePahe search
   /// returns one result per session, with an identical title.
+  ///
+  /// The live release API no longer returns a top-level `anime` object, so
+  /// the parsed detail title is usually the `Anime <session>` placeholder and
+  /// [primary]'s own title cannot drive discovery (P6.5 ARCH-02). The detail
+  /// screen passes the real title from search as [titleHint].
   Future<List<String>> _discoverSessions(
     AnimeDetail primary, {
+    String? titleHint,
     CancelToken? cancel,
   }) async {
     final ownId = primary.anime.sessionId;
-    final title = _normalizeTitle(primary.anime.title);
-    if (title.isEmpty || title == _normalizeTitle('Anime $ownId')) {
+    final source = (titleHint != null && titleHint.trim().isNotEmpty)
+        ? titleHint
+        : primary.anime.title;
+    final title = normalizeTitleKey(source);
+    if (title.isEmpty || title == normalizeTitleKey('Anime $ownId')) {
       return [ownId];
     }
     try {
-      final results = await search(primary.anime.title, cancel: cancel);
+      final results = await search(source, cancel: cancel);
       final sessions = <String>{ownId};
       for (final result in results) {
-        if (_normalizeTitle(result.title) == title) {
+        if (normalizeTitleKey(result.title) == title) {
           sessions.add(result.sessionId);
         }
       }
@@ -213,21 +232,14 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     }
   }
 
-  static String _normalizeTitle(String title) {
-    return title
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^\w\s]'), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
   AnimeDetail _merge(AnimeDetail base, AnimeDetail extra) {
     final releases = [...base.releases];
     final seen = {
-      for (final release in releases) '${release.number}:${release.audio.name}',
+      for (final release in releases)
+        '${release.number}:${release.audio.name}:${release.edition ?? ''}',
     };
     for (final release in extra.releases) {
-      if (seen.add('${release.number}:${release.audio.name}')) {
+      if (seen.add('${release.number}:${release.audio.name}:${release.edition ?? ''}')) {
         releases.add(release);
       }
     }
@@ -261,6 +273,18 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     );
     if (detail == null) {
       throw const ParseException('Episode payload could not be parsed');
+    }
+    // Drift tripwire (P6.5 ARCH-02): a 200 body whose data list has items
+    // that parse to zero releases means the site shape changed. Surfacing it
+    // as an error beats a silent "0 releases" screen.
+    if (detail.releases.isEmpty) {
+      final raw = json['data'];
+      if (raw is List && raw.isNotEmpty) {
+        throw ParseException(
+          'Release payload listed ${raw.length} items but 0 parsed; '
+          'the site shape may have changed',
+        );
+      }
     }
     if (detail.currentPage != requestedPage && detail.releases.isEmpty) {
       throw ParseException('Page $requestedPage returned no episodes');
@@ -323,7 +347,7 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
       isDub = chosen.isDub;
       fansub = chosen.fansub.isNotEmpty ? chosen.fansub : fansub;
     } else {
-      final fallback = _kwikLinkPattern.firstMatch(html);
+      final fallback = kwikLinkPattern.firstMatch(html);
       if (fallback == null) {
         throw const ExtractionException('No Kwik link found on play page');
       }

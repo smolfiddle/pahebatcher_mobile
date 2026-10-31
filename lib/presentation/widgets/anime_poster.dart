@@ -74,6 +74,9 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
           bytes,
           fit: widget.fit,
           width: double.infinity,
+          // Decode bound (P6.5 PERF-11): posters were decoded at native
+          // resolution (often 1000px+) for tiles that render at ~200px.
+          cacheWidth: 480,
           gaplessPlayback: true,
           errorBuilder: (context, error, stackTrace) => fallback,
         );

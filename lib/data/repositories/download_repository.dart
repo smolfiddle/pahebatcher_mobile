@@ -2,14 +2,15 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:lm_video_download/lm_video_download.dart';
 import 'package:path/path.dart' as p;
 
 import '../../domain/errors.dart';
+import '../../domain/hosts.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/download_task.dart';
 import '../../domain/models/stream_info.dart';
@@ -26,6 +27,14 @@ abstract class DownloadRepository {
   Future<EnqueueOutcome> enqueue(
     Anime anime,
     AnimeRelease release, {
+    String? qualityLabel,
+  });
+
+  /// Batch enqueue with a single persistence pass and emission (P6.5
+  /// PERF-09). Returns one outcome per release, in order.
+  Future<List<EnqueueOutcome>> enqueueMany(
+    Anime anime,
+    List<AnimeRelease> releases, {
     String? qualityLabel,
   });
 
@@ -50,8 +59,9 @@ abstract class DownloadRepository {
 
   /// Validates completed outputs against the filesystem. Tasks whose file was
   /// deleted outside the app are marked `failed`. Returns the number of tasks
-  /// that changed state.
-  Future<int> validateOutputs();
+  /// that changed state. [force] re-runs the stat pass even if restore() just
+  /// validated (P6.5 PERF-10).
+  Future<int> validateOutputs({bool force = false});
 
   Future<void> dispose();
 }
@@ -175,6 +185,7 @@ class DefaultDownloadRepository implements DownloadRepository {
   final Map<String, _Runtime> _runtime = {};
   final Map<String, SegmentStore> _stores = {};
   final Set<Future<void>> _prefetches = {};
+  final Map<String, DateTime> _lastProgressEmit = {};
   final _controller = StreamController<List<DownloadTask>>.broadcast();
   bool _disposed = false;
 
@@ -224,8 +235,9 @@ class DefaultDownloadRepository implements DownloadRepository {
   @override
   Stream<DownloadTask> watchTask(String taskId) {
     final controller = StreamController<DownloadTask>.broadcast();
+    StreamSubscription<List<DownloadTask>>? sub;
     controller.onListen = () {
-      _controller.stream.listen((_) {
+      sub = _controller.stream.listen((_) {
         final task = _tasks[taskId];
         if (task != null && !controller.isClosed) {
           controller.add(task);
@@ -240,6 +252,9 @@ class DefaultDownloadRepository implements DownloadRepository {
         }
       });
     };
+    // Cancel the inner broadcast subscription (P6.5 PERF-12, N24): the
+    // previous listener ran for the repository lifetime after each call.
+    controller.onCancel = () => sub?.cancel();
     return controller.stream;
   }
 
@@ -247,6 +262,39 @@ class DefaultDownloadRepository implements DownloadRepository {
 
   @override
   Future<EnqueueOutcome> enqueue(
+    Anime anime,
+    AnimeRelease release, {
+    String? qualityLabel,
+  }) async {
+    final outcome = await _enqueueOne(anime, release, qualityLabel: qualityLabel);
+    await _persist();
+    _emit();
+    schedule();
+    return outcome;
+  }
+
+  @override
+  Future<List<EnqueueOutcome>> enqueueMany(
+    Anime anime,
+    List<AnimeRelease> releases, {
+    String? qualityLabel,
+  }) async {
+    // One persist/emit/schedule for the whole batch (P6.5 PERF-09): the
+    // previous per-episode enqueue made a 100-episode season pay 100 full
+    // registry writes and 100 full-list emissions.
+    final outcomes = <EnqueueOutcome>[];
+    for (final release in releases) {
+      outcomes.add(await _enqueueOne(anime, release, qualityLabel: qualityLabel));
+    }
+    if (outcomes.isNotEmpty) {
+      await _persist();
+      _emit();
+      schedule();
+    }
+    return outcomes;
+  }
+
+  Future<EnqueueOutcome> _enqueueOne(
     Anime anime,
     AnimeRelease release, {
     String? qualityLabel,
@@ -263,6 +311,7 @@ class DefaultDownloadRepository implements DownloadRepository {
       playUrl: release.playUrl,
       audio: release.audio,
       qualityLabel: quality,
+      edition: release.edition,
       state: TaskState.queued,
       createdAt: _clock(),
       updatedAt: _clock(),
@@ -291,9 +340,6 @@ class DefaultDownloadRepository implements DownloadRepository {
           );
           _tasks[task.taskId] = reactivated;
           _runtime[task.taskId] ??= _Runtime(settings: settings);
-          await _persist();
-          _emit();
-          schedule();
           return EnqueueOutcome(
             task: reactivated,
             status: EnqueueStatus.reactivated,
@@ -318,9 +364,6 @@ class DefaultDownloadRepository implements DownloadRepository {
     );
     _tasks[task.taskId] = task;
     _runtime[task.taskId] = _Runtime(settings: settings);
-    await _persist();
-    _emit();
-    schedule();
     return EnqueueOutcome(task: task, status: EnqueueStatus.queued);
   }
 
@@ -353,9 +396,10 @@ class DefaultDownloadRepository implements DownloadRepository {
       () => _Runtime(settings: _settings()),
     );
     // A live run owns the task; flipping its state mid-flight corrupts it.
-    // But resume must still proceed — the scheduler waits for the old run
-    // to exit before admitting a new one (handoff 5.4).
-    if (runtime.running && task.state == TaskState.queued) return;
+    // Resume must not touch ANY runnable state under an active run (P6.5
+    // ARCH-10, N21 residual: the old guard only covered `queued`, so resume
+    // on a downloading task showed "Queued" under ticking progress).
+    if (runtime.running && task.isRunnable) return;
     runtime.paused = false;
     runtime.cancelled = false;
     runtime.resolved = null;
@@ -495,13 +539,23 @@ class DefaultDownloadRepository implements DownloadRepository {
       }
     }
     nextSequenceFromTasks();
+    _lastOutputValidation = _clock();
     await _persist();
     _emit();
     schedule();
   }
 
   @override
-  Future<int> validateOutputs() async {
+  Future<int> validateOutputs({bool force = false}) async {
+    // Startup double-check guard (P6.5 PERF-10): restore() already validated
+    // every completed output moments ago; the Downloads tab's automatic
+    // validation skips within the window. Pull-to-refresh passes force.
+    final last = _lastOutputValidation;
+    if (!force &&
+        last != null &&
+        _clock().difference(last) < const Duration(minutes: 1)) {
+      return 0;
+    }
     var changed = 0;
     final tasks = _tasks.values.toList();
     for (final task in tasks) {
@@ -526,8 +580,11 @@ class DefaultDownloadRepository implements DownloadRepository {
       await _persist();
       _emit();
     }
+    _lastOutputValidation = _clock();
     return changed;
   }
+
+  DateTime? _lastOutputValidation;
 
   DownloadTask _preferCanonical(DownloadTask a, DownloadTask b) {
     if (a.state == TaskState.completed && b.state != TaskState.completed) {
@@ -555,13 +612,10 @@ class DefaultDownloadRepository implements DownloadRepository {
     }
     await Future.wait(_prefetches.map((run) => run.catchError((Object _) {})));
     _prefetches.clear();
-    // Skip stores for completed tasks with keepTemp (audit finding: dispose
-    // deleted them, losing segment data on cross-restart resume).
-    for (final entry in _stores.entries) {
-      final task = _tasks[entry.key];
-      if (task != null && task.state == TaskState.completed) continue;
-      await entry.value.deleteTask();
-    }
+    // Non-destructive (P6.5 PERF-01): dispose runs on provider rebuilds, not
+    // only process teardown, so segment stores stay on disk. Restore
+    // reconciles them on the next repository; cancel/delete remove their own
+    // stores explicitly.
     _stores.clear();
     await _registry.drain();
     await _controller.close();
@@ -609,6 +663,9 @@ class DefaultDownloadRepository implements DownloadRepository {
       final runtime = _runtime[task.taskId];
       if (runtime == null || runtime.running || runtime.paused) continue;
       final token = runtime.beginRun(task.taskId);
+      // Persisted diagnostics (P6.5 ARCH-14): runGeneration was parsed and
+      // stored but never written; record it on admission.
+      _tasks[task.taskId] = task.copyWith(runGeneration: runtime.generation);
       unawaited(_runTask(token));
     }
     _prefetchResolutions(runnable, settings.resolveAhead);
@@ -693,11 +750,7 @@ class DefaultDownloadRepository implements DownloadRepository {
         audio: task.audio,
         playUrl: task.playUrl,
       ),
-      quality:
-          int.tryParse(
-            RegExp(r'\d+').firstMatch(task.qualityLabel)?.group(0) ?? '',
-          ) ??
-          1080,
+      quality: qualityFromLabel(task.qualityLabel),
       cancel: cancel,
     );
   }
@@ -794,11 +847,21 @@ class DefaultDownloadRepository implements DownloadRepository {
         token,
         NetworkException('Network failure', cause: error),
       );
-    } catch (error) {
+    } catch (error, stackTrace) {
       if (_isStopped(token) || !_isCurrent(token)) return;
+      // Surface the failing class in the task error and keep a debug log
+      // (P6.5 ARCH-09): a bare `StorageException('Download failed')` hid the
+      // real cause from both the UI and diagnostics.
+      debugPrint(
+        'Download ${token.taskId} failed: '
+        '${error.runtimeType}: $error\n$stackTrace',
+      );
       await _failIfCurrent(
         token,
-        StorageException('Download failed', cause: error),
+        StorageException(
+          'Download failed (${error.runtimeType})',
+          cause: error,
+        ),
       );
     } finally {
       _endRun(token);
@@ -854,6 +917,13 @@ class DefaultDownloadRepository implements DownloadRepository {
     final pending = await store.missingOrCorrupt(manifest);
     var nextIndex = 0;
     var failure = false;
+    // Coalesced manifest writes (P6.5 PERF-06): the serialized store chain
+    // makes concurrent writes safe, but a full encode+fsync+rename per
+    // segment is O(n²) per episode. A crash inside the window costs at most
+    // one re-downloaded segment per worker; the final flush below covers the
+    // tail before the completeness gate.
+    var lastManifestWrite = DateTime.fromMillisecondsSinceEpoch(0);
+    const manifestFlushInterval = Duration(milliseconds: 250);
 
     Future<void> worker() async {
       while (true) {
@@ -867,15 +937,21 @@ class DefaultDownloadRepository implements DownloadRepository {
           final record = await store.writeSegment(index, bytes);
           if (!_isCurrent(token)) return;
           manifest.segments[index] = record;
-          await store.writeManifest(manifest);
+          final now = _clock();
+          if (now.difference(lastManifestWrite) >= manifestFlushInterval) {
+            lastManifestWrite = now;
+            await store.writeManifest(manifest);
+          }
           if (!_isCurrent(token)) return;
           _updateProgress(token, manifest);
         } on ChallengeRequiredException {
           rethrow;
-        } on AppException catch (error) {
+        } on _RunStopped {
+          // User pause/cancel exits the loop without a failed record (N11).
+          return;
+        } on AppException {
           // User pause/cancel never writes a failed segment record (N11).
           if (_isStopped(token) || !_isCurrent(token)) return;
-          if (error.message == 'Download paused') return;
           manifest.segments[index] =
               (manifest.segments[index] ??
                       SegmentRecord(
@@ -885,6 +961,7 @@ class DefaultDownloadRepository implements DownloadRepository {
                         state: SegmentState.failed,
                       ))
                   .copyWith(state: SegmentState.failed);
+          lastManifestWrite = _clock();
           await store.writeManifest(manifest);
           if (!_isCurrent(token)) return;
           _updateProgress(token, manifest);
@@ -898,10 +975,15 @@ class DefaultDownloadRepository implements DownloadRepository {
       (_) => worker(),
     );
     await Future.wait(workers);
+    await store.writeManifest(manifest);
     if (failure) {
       throw const NetworkException('One or more segments failed');
     }
-    final remaining = await store.missingOrCorrupt(manifest);
+    // Completeness gate without re-hashing (P6.5 PERF-03/ARCH-12): the write
+    // path already recorded the checksum of the exact renamed bytes, so the
+    // previous full-episode read+SHA-256 pass before assembly was redundant
+    // work on the main isolate.
+    final remaining = await store.incompleteIndices(manifest);
     if (remaining.isNotEmpty) {
       throw StorageException(
         '${remaining.length} segments missing after download',
@@ -922,7 +1004,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     Object? lastError;
     for (var attempt = 1; attempt <= attempts; attempt++) {
       if (!_isCurrent(token) || _isStopped(token)) {
-        throw const NetworkException('Download paused');
+        throw _RunStopped();
       }
       try {
         return await _engine.fetchSegment(
@@ -968,10 +1050,20 @@ class DefaultDownloadRepository implements DownloadRepository {
     if (!_isCurrent(token)) return;
     final task = _tasks[token.taskId];
     if (task == null) return;
+    // Throttled to ~4 Hz per task (P6.5 PERF-07, D-16): the previous
+    // per-segment emission re-sorted and rebroadcast the whole list at
+    // segment-completion rate. State transitions emit immediately through
+    // _setState, so the terminal state is never delayed.
+    final now = _clock();
+    final last = _lastProgressEmit[token.taskId];
+    if (last != null && now.difference(last) < const Duration(milliseconds: 250)) {
+      return;
+    }
+    _lastProgressEmit[token.taskId] = now;
     _tasks[token.taskId] = task.copyWith(
       completedSegments: manifest.completedSegments,
       failedSegments: manifest.failedSegments,
-      updatedAt: _clock(),
+      updatedAt: now,
     );
     _emit();
   }
@@ -1132,6 +1224,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     if (runtime != null && runtime.generation == token.generation) {
       runtime.running = false;
     }
+    _lastProgressEmit.remove(token.taskId);
     schedule();
   }
 
@@ -1158,6 +1251,12 @@ class DefaultDownloadRepository implements DownloadRepository {
     return collapsed.isEmpty ? 'Unknown Anime' : collapsed;
   }
 }
+
+/// Internal control-flow signal: the run stopped because the user paused or
+/// cancelled it. Never surfaces as a task failure (P6.5 ARCH-09 replaces the
+/// `'Download paused'` string sentinel, which a rename could have silently
+/// turned into failed-segment records).
+class _RunStopped implements Exception {}
 
 class _Runtime {
   _Runtime({required this.settings});

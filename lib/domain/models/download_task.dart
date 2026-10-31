@@ -71,6 +71,7 @@ class DownloadTask {
     required this.state,
     required this.createdAt,
     required this.updatedAt,
+    this.edition,
     this.posterUrl,
     this.totalSegments = 0,
     this.completedSegments = 0,
@@ -106,6 +107,7 @@ class DownloadTask {
           : null,
       episodeNumber: (json['episodeNumber'] as num?)?.toInt() ?? 0,
       episodeSessionId: json['episodeSessionId'] as String? ?? '',
+      edition: json['edition'] is String ? json['edition'] as String : null,
       playUrl:
           Uri.tryParse(json['playUrl'] as String? ?? '') ??
           Uri.parse('https://animepahe.pw/'),
@@ -143,6 +145,10 @@ class DownloadTask {
   final String? posterUrl;
   final int episodeNumber;
   final String episodeSessionId;
+
+  /// Release edition carried from the API; part of the content identity
+  /// (P6.5 ARCH-05). Null on legacy rows and on the common no-edition case.
+  final String? edition;
   final Uri playUrl;
   final AudioVariant audio;
   final String qualityLabel;
@@ -169,14 +175,20 @@ class DownloadTask {
 
   /// Content identity (INV-S7): one task per anime, episode and audio.
   /// Single source for the key format; presentation uses [buildDedupeKey].
-  String get dedupeKey => buildDedupeKey(animeSessionId, episodeNumber, audio);
+  String get dedupeKey =>
+      buildDedupeKey(animeSessionId, episodeNumber, audio, edition: edition);
 
   /// Canonical dedupe key format shared by repository and presentation.
+  /// Edition participates only when present (P6.5 ARCH-05) so legacy keys
+  /// are unchanged for the common case.
   static String buildDedupeKey(
     String animeSessionId,
     int episodeNumber,
-    AudioVariant audio,
-  ) => '$animeSessionId:$episodeNumber:${audio.name}';
+    AudioVariant audio, {
+    String? edition,
+  }) =>
+      '$animeSessionId:$episodeNumber:${audio.name}'
+      '${(edition == null || edition.isEmpty) ? '' : ':$edition'}';
 
   double get progress {
     if (totalSegments <= 0) return 0;
@@ -222,6 +234,7 @@ class DownloadTask {
       posterUrl: posterUrl,
       episodeNumber: episodeNumber,
       episodeSessionId: episodeSessionId,
+      edition: edition,
       playUrl: playUrl,
       audio: audio,
       qualityLabel: qualityLabel,
@@ -246,6 +259,7 @@ class DownloadTask {
     'posterUrl': posterUrl,
     'episodeNumber': episodeNumber,
     'episodeSessionId': episodeSessionId,
+    'edition': edition,
     'playUrl': playUrl.toString(),
     'audio': audio.name,
     'qualityLabel': qualityLabel,

@@ -44,7 +44,10 @@ final clearanceBootstrapProvider = FutureProvider<void>((ref) async {
 
 final searchCacheProvider = Provider<TtlCache<String, List<Anime>>>((ref) {
   return TtlCache(
-    ttl:
+    ttl: const Duration(minutes: 15),
+    // Live TTL (P6.5 ARCH-15): the previous read-snapshot froze the TTL at
+    // first access, so settings changes never applied until restart.
+    ttlOverride: () =>
         ref.read(configControllerProvider).valueOrNull?.cacheTtl ??
         const Duration(minutes: 15),
   );

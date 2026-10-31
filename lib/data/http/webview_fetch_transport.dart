@@ -63,6 +63,13 @@ class WebViewFetchTransport implements PaheTransport {
   String? _currentPageUrl;
   String? _pageUserAgent;
 
+  /// Site-priority state (P6.5 PERF-02): while a site request waits for the
+  /// shared WebView to return to its origin, new media admissions pause and
+  /// [_mediaDrain] signals the in-flight wave reaching zero.
+  Completer<void>? _mediaDrain;
+  bool _siteWaiting = false;
+  Completer<void>? _siteTurn;
+
   @override
   Future<Response<String>> getText(
     Uri uri, {
@@ -136,6 +143,7 @@ class WebViewFetchTransport implements PaheTransport {
   /// returns the bytes. Cloudflare challenges image hosts such as
   /// `i.animepahe.pw` for plain HTTP clients, so the WebView engine fetches
   /// the resource and base64-encodes it back over the JS bridge.
+  @override
   Future<Uint8List> getImageBytes(Uri uri, {CancelToken? cancelToken}) {
     final task = _tail.then((_) => _loadImage(uri, cancelToken: cancelToken));
     _tail = task.then((_) {}, onError: (_) {});
@@ -158,6 +166,12 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   Future<T> _withMediaSlot<T>(Future<T> Function() action) async {
+    while (_siteWaiting) {
+      // A site request is navigating the shared WebView; hold new media work
+      // until its turn ends so the in-flight wave can drain (P6.5 PERF-02).
+      final turn = _siteTurn ??= Completer<void>();
+      await turn.future;
+    }
     if (_mediaInFlight >= _mediaConcurrency) {
       final waiter = Completer<void>();
       _mediaWaiters.add(waiter);
@@ -175,6 +189,12 @@ class WebViewFetchTransport implements PaheTransport {
         // Slot ownership transfers to the woken waiter.
       } else {
         _mediaInFlight--;
+        if (_mediaInFlight == 0) {
+          final drain = _mediaDrain;
+          if (drain != null && !drain.isCompleted) {
+            drain.complete();
+          }
+        }
       }
     }
   }
@@ -218,24 +238,9 @@ class WebViewFetchTransport implements PaheTransport {
     try {
       await controller.evaluateJavascript(source: _bytesScript(id, uri));
       final encoded = await completer.future.timeout(requestTimeout);
-      if (encoded.startsWith('ERROR: HTTP ')) {
-        final status = int.tryParse(encoded.substring('ERROR: HTTP '.length));
-        throw DioException(
-          requestOptions: RequestOptions(path: uri.toString()),
-          response: Response<List<int>>(
-            requestOptions: RequestOptions(path: uri.toString()),
-            statusCode: status,
-          ),
-          type: DioExceptionType.badResponse,
-        );
-      }
-      if (encoded.startsWith('ERROR:')) {
-        throw DioException(
-          requestOptions: RequestOptions(path: uri.toString()),
-          error: encoded,
-          type: DioExceptionType.connectionError,
-        );
-      }
+      // Errors arrive as structured DioExceptions from _handleMediaResult;
+      // the previous ERROR-string branches here were unreachable (P6.5
+      // ARCH-08).
       final bytes = base64Decode(encoded);
       final text = _htmlText(bytes);
       if (text != null && looksLikeChallengeBody(text)) {
@@ -328,6 +333,9 @@ class WebViewFetchTransport implements PaheTransport {
     }
     final completer = Completer<String>();
     _imageCompleter = completer;
+    // Hold a site turn across the whole image operation (P6.5 PERF-02):
+    // images navigate the shared WebView just like site fetches.
+    _siteWaiting = true;
     try {
       await _serializedNavigate(
         controller,
@@ -340,13 +348,8 @@ class WebViewFetchTransport implements PaheTransport {
       }
       await controller.evaluateJavascript(source: _imageScript());
       final encoded = await completer.future.timeout(requestTimeout);
-      if (encoded.startsWith('ERROR:')) {
-        throw DioException(
-          requestOptions: RequestOptions(path: uri.toString()),
-          error: encoded,
-          type: DioExceptionType.connectionError,
-        );
-      }
+      // Errors arrive as structured DioExceptions from _handleImageResult
+      // (P6.5 ARCH-08 unified the image protocol with the media protocol).
       final bytes = base64Decode(encoded);
       if (!_looksLikeImage(bytes)) {
         final text = utf8.decode(bytes, allowMalformed: true);
@@ -370,6 +373,7 @@ class WebViewFetchTransport implements PaheTransport {
     } finally {
       _imageCompleter = null;
       await _returnToSite(controller);
+      _endSiteTurn();
     }
   }
 
@@ -390,21 +394,31 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   String _bytesScript(String id, Uri uri) {
+    // FileReader.readAsDataURL (P6.5 PERF-05) replaces the O(n) JS string
+    // build (`binary += String.fromCharCode(...)`) + full btoa: the native
+    // encoder avoids several full-size copies per multi-MB segment on both
+    // heaps. Same wire protocol: (id, status, base64).
     return '''
 (function() {
   var id = ${jsonEncode(id)};
   fetch(${jsonEncode(uri.toString())}, {method: 'GET', credentials: 'omit'})
     .then(function(response) {
-      return response.arrayBuffer().then(function(buffer) {
-        var bytes = new Uint8Array(buffer);
-        var binary = '';
-        for (var i = 0; i < bytes.length; i += 8192) {
-          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-        }
-        window.flutter_inappwebview.callHandler(
-          '$_mediaHandlerName', id, response.status,
-          bytes.length ? btoa(binary) : '');
+      var status = response.status;
+      return response.blob().then(function(blob) {
+        return new Promise(function(resolve, reject) {
+          var reader = new FileReader();
+          reader.onload = function() { resolve({status: status, data: reader.result}); };
+          reader.onerror = function() { reject(reader.error || new Error('read error')); };
+          reader.readAsDataURL(blob);
+        });
       });
+    })
+    .then(function(result) {
+      var dataUrl = result.data || '';
+      var comma = dataUrl.indexOf(',');
+      var base64 = comma >= 0 ? dataUrl.substring(comma + 1) : '';
+      window.flutter_inappwebview.callHandler(
+        '$_mediaHandlerName', id, result.status, base64);
     })
     .catch(function(error) {
       window.flutter_inappwebview.callHandler(
@@ -415,22 +429,29 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   String _imageScript() {
+    // Same blob/FileReader bridge as _bytesScript (P6.5 PERF-05); two-arg
+    // (status, base64) protocol matching _handleImageResult.
     return '''
 (function() {
   fetch(window.location.href, {credentials: 'include'})
-    .then(function(response) { return response.arrayBuffer(); })
-    .then(function(buffer) {
-      var bytes = new Uint8Array(buffer);
-      var binary = '';
-      for (var i = 0; i < bytes.length; i += 8192) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-      }
+    .then(function(response) { return response.blob(); })
+    .then(function(blob) {
+      return new Promise(function(resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function() { resolve(reader.result); };
+        reader.onerror = function() { reject(reader.error || new Error('read error')); };
+        reader.readAsDataURL(blob);
+      });
+    })
+    .then(function(dataUrl) {
+      var comma = dataUrl ? dataUrl.indexOf(',') : -1;
+      var base64 = comma >= 0 ? dataUrl.substring(comma + 1) : '';
       window.flutter_inappwebview.callHandler(
-        '$_imageHandlerName', bytes.length ? btoa(binary) : '');
+        '$_imageHandlerName', 200, base64);
     })
     .catch(function(error) {
       window.flutter_inappwebview.callHandler(
-        '$_imageHandlerName', 'ERROR:' + String(error));
+        '$_imageHandlerName', 0, 'ERROR:' + String(error));
     });
 })();
 ''';
@@ -509,9 +530,14 @@ class WebViewFetchTransport implements PaheTransport {
     // Check origin first: if already at site, skip the media wait entirely.
     final current = _currentPageUrl;
     if (current != null && current.startsWith(kTargetUrl)) return;
-    // Wait for in-flight media fetches before navigating away (audit N3).
-    while (_mediaInFlight > 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+    // Signal-based drain (P6.5 PERF-02): the old 50ms poll never fired while
+    // the media queue was saturated — slot transfer kept _mediaInFlight
+    // pinned at the cap, so site requests froze behind entire download
+    // waves. Pausing admissions here lets the in-flight wave finish.
+    _siteWaiting = true;
+    if (_mediaInFlight > 0) {
+      _mediaDrain ??= Completer<void>();
+      await _mediaDrain!.future;
     }
     final now = _currentPageUrl;
     if (now != null && !now.startsWith(kTargetUrl)) {
@@ -521,6 +547,15 @@ class WebViewFetchTransport implements PaheTransport {
         // Best effort; a later site fetch retries the return.
       }
     }
+  }
+
+  /// Releases the site turn: media admissions resume (P6.5 PERF-02).
+  void _endSiteTurn() {
+    if (!_siteWaiting) return;
+    _siteWaiting = false;
+    final turn = _siteTurn;
+    _siteTurn = null;
+    if (turn != null && !turn.isCompleted) turn.complete();
   }
 
   Future<Response<String>> _fetch(
@@ -567,6 +602,8 @@ class WebViewFetchTransport implements PaheTransport {
     } catch (_) {
       _pending.remove(id);
       rethrow;
+    } finally {
+      _endSiteTurn();
     }
   }
 
@@ -688,19 +725,41 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   void _handleImageResult(List<dynamic> args) {
+    // Structured status handling, unified with _handleMediaResult (P6.5
+    // ARCH-08). The legacy single-arg payload form is still accepted.
     final completer = _imageCompleter;
     if (completer == null || completer.isCompleted) return;
-    final payload = args.length >= 2
-        ? args[1]
-        : (args.isEmpty ? null : args[0]);
-    final status = args.length >= 2
+    final status = args.isNotEmpty
         ? (args[0] is int ? args[0] as int : int.tryParse('${args[0]}') ?? 0)
         : 200;
-    if (status != 0 && status != 200) {
-      completer.complete('ERROR: HTTP $status');
+    final payload = args.length >= 2
+        ? (args[1]?.toString() ?? '')
+        : (args.isEmpty ? '' : '${args[0]}');
+    final requestOptions = RequestOptions(path: kTargetUrl);
+    if (status == 0) {
+      completer.completeError(
+        DioException(
+          requestOptions: requestOptions,
+          error: payload,
+          type: DioExceptionType.connectionError,
+        ),
+      );
       return;
     }
-    completer.complete(payload?.toString() ?? '');
+    if (status >= 400) {
+      completer.completeError(
+        DioException(
+          requestOptions: requestOptions,
+          response: Response<List<int>>(
+            requestOptions: requestOptions,
+            statusCode: status,
+          ),
+          type: DioExceptionType.badResponse,
+        ),
+      );
+      return;
+    }
+    completer.complete(payload);
   }
 
   void _handleMediaResult(List<dynamic> args) {
@@ -811,6 +870,11 @@ class WebViewFetchTransport implements PaheTransport {
     _mediaPageFuture = null;
     _mediaPageTarget = null;
     _mediaPageLoading = false;
+    _siteWaiting = false;
+    final turn = _siteTurn;
+    _siteTurn = null;
+    if (turn != null && !turn.isCompleted) turn.complete();
+    _mediaDrain = null;
     final image = _imageCompleter;
     if (image != null && !image.isCompleted) {
       image.completeError(_cancelled(Uri.parse(kTargetUrl)));

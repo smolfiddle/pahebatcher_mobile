@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/animepahe_repository.dart';
 import '../../data/repositories/watchlist_repository.dart';
+import '../../domain/title_key.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/watchlist_entry.dart';
 import 'network_providers.dart';
@@ -103,11 +104,11 @@ class WatchlistController
     }
 
     final results = await _animePahe.search(title);
-    final normalizedTarget = _normalizeTitle(title);
+    final normalizedTarget = normalizeTitleKey(title);
     final candidates = <Anime>[];
     for (final result in results) {
       if (result.sessionId == anime.sessionId) continue;
-      if (_normalizeTitle(result.title) == normalizedTarget) {
+      if (normalizeTitleKey(result.title) == normalizedTarget) {
         candidates.add(result);
       }
     }
@@ -141,14 +142,6 @@ class WatchlistController
       status: RelinkStatus.relinked,
       newSessionId: replacement.sessionId,
     );
-  }
-
-  static String _normalizeTitle(String title) {
-    return title
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^\w\s]'), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
   }
 
   static bool _is404Title(String title) {

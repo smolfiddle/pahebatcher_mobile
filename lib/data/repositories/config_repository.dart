@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../domain/models/app_config.dart';
+import '../storage/atomic_write.dart';
 
 typedef ConfigDirectoryProvider = Future<Directory> Function();
 
@@ -70,14 +71,7 @@ class ConfigRepository {
 
   Future<void> save(AppConfig config) async {
     final file = await configFile();
-    final directory = file.parent;
-    if (!await directory.exists()) {
-      await directory.create(recursive: true);
-    }
-
-    final temp = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
-    await temp.writeAsString(config.encode(), flush: true);
-    await temp.rename(file.path);
+    await atomicWrite(file, config.encode());
   }
 }
 

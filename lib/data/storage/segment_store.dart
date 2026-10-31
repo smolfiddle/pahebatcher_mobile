@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -10,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../domain/errors.dart';
 import '../../domain/models/audio_variant.dart';
 import '../../domain/models/download_task.dart';
+import 'atomic_write.dart';
 
 /// Per-task segment manifest (spec 8.2 manifest schema).
 class SegmentManifest {
@@ -182,12 +182,15 @@ class SegmentStore {
 
   Future<void> _writeManifestBytes(String payload) async {
     await _ensureOpen();
-    await taskDirectory.create(recursive: true);
-    final temp = File('${manifestFile.path}.${_tempToken()}.tmp');
-    await temp.writeAsString(payload, flush: true);
-    await debugBeforeRename?.call();
-    await _ensureOpen();
-    await temp.rename(manifestFile.path);
+    await atomicWrite(
+      manifestFile,
+      payload,
+      beforeRename: () async {
+        // Fence re-check between the temp write and the rename (audit N2).
+        await _ensureOpen();
+        await debugBeforeRename?.call();
+      },
+    );
   }
 
   /// Writes the segment to `seg_XXXXXX.ts.tmp`, flushes, then atomically
@@ -219,7 +222,8 @@ class SegmentStore {
   }
 
   /// Indices whose file is absent, is not recorded as done, or fails the
-  /// recorded checksum (FR-6.3, FR-6.4).
+  /// recorded checksum (FR-6.3, FR-6.4). Expensive: reads and hashes every
+  /// recorded segment — resume-entry only.
   Future<List<int>> missingOrCorrupt(SegmentManifest manifest) async {
     final pending = <int>[];
     for (var index = 0; index < manifest.totalSegments; index++) {
@@ -233,6 +237,24 @@ class SegmentStore {
       }
       final digest = sha256.convert(await file.readAsBytes()).toString();
       if (digest != record.sha256) {
+        pending.add(index);
+      }
+    }
+    return pending;
+  }
+
+  /// Indices that are not durably complete: no done record or no file.
+  /// Checksum-free (P6.5 PERF-03/ARCH-12): the write path already hashed the
+  /// exact bytes it renamed, so the end-of-run gate needs completeness only.
+  Future<List<int>> incompleteIndices(SegmentManifest manifest) async {
+    final pending = <int>[];
+    for (var index = 0; index < manifest.totalSegments; index++) {
+      final record = manifest.segments[index];
+      if (record == null || record.state != SegmentState.done) {
+        pending.add(index);
+        continue;
+      }
+      if (!await segmentFile(index).exists()) {
         pending.add(index);
       }
     }
@@ -302,12 +324,6 @@ class SegmentStore {
     if (_closed) {
       throw StorageException('Segment store for $taskId is closed');
     }
-  }
-
-  static String _tempToken() {
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    final salt = Random().nextInt(1 << 32).toRadixString(16);
-    return '$stamp-$salt';
   }
 
   static String _pad(int index) => index.toString().padLeft(6, '0');

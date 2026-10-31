@@ -1,3 +1,4 @@
+import '../title_key.dart';
 import 'anime.dart';
 
 class WatchlistEntry {
@@ -6,14 +7,14 @@ class WatchlistEntry {
   final Anime anime;
   final DateTime addedAt;
 
-  String get titleKey => anime.title.trim().toLowerCase();
+  String get titleKey => normalizeTitleKey(anime.title);
 
   /// Matches by session ID first (exact identity), then by normalized title
   /// as a fallback for legacy entries. Title-only matching collides for
   /// same-title series (audit finding).
   bool matches(Anime other) {
     if (anime.sessionId == other.sessionId) return true;
-    return titleKey == other.title.trim().toLowerCase();
+    return titleKey == normalizeTitleKey(other.title);
   }
 
   Map<String, dynamic> toJson() {

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/data/cache/ttl_cache.dart';
@@ -73,6 +75,15 @@ class _RouteTransport implements PaheTransport {
   }
 
   @override
+
+  Future<Uint8List> getImageBytes(Uri uri, {CancelToken? cancelToken}) {
+
+    throw UnimplementedError();
+
+  }
+
+
+  @override
   Future<void> dispose() async {}
 }
 
@@ -85,8 +96,10 @@ String _release({
   int lastPage = 1,
   int total = 2,
 }) {
+  // Live payload shape (captured 2026-10-31): the release API no longer
+  // returns a top-level `anime` object (P6.5 ARCH-02). The title reaches the
+  // repository as a fetchAnime titleHint from the detail screen instead.
   return jsonEncode({
-    'anime': {'title': title},
     'current_page': page,
     'last_page': lastPage,
     'total': total,
@@ -146,7 +159,7 @@ void main() {
     });
     repository = build(transport);
 
-    final detail = await repository.fetchAnime('dub-session');
+    final detail = await repository.fetchAnime('dub-session', titleHint: 'Naruto');
 
     expect(detail.releases, hasLength(4));
     expect(detail.availableAudio, [AudioVariant.sub, AudioVariant.dub]);
@@ -199,7 +212,7 @@ void main() {
     });
     repository = build(transport);
 
-    await repository.fetchAnime('dub-session');
+    await repository.fetchAnime('dub-session', titleHint: 'Naruto');
     final page2 = await repository.fetchAnime('dub-session', page: 2);
 
     expect(page2.releases, hasLength(2));
@@ -220,5 +233,26 @@ void main() {
 
     expect(detail.releases, hasLength(1));
     expect(detail.availableAudio, [AudioVariant.dub]);
+  });
+
+  test('drift tripwire: unparseable items surface as ParseException', () async {
+    transport = _RouteTransport({
+      'https://animepahe.pw/api?m=release&id=x&sort=episode_asc&page=1':
+          jsonEncode({
+            'current_page': 1,
+            'last_page': 1,
+            'total': 2,
+            'data': [
+              {'garbage': true},
+              {'garbage': true},
+            ],
+          }),
+    });
+    repository = build(transport);
+
+    await expectLater(
+      repository.fetchAnime('x'),
+      throwsA(isA<ParseException>()),
+    );
   });
 }

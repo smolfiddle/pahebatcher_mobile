@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../domain/errors.dart';
+import '../../domain/hosts.dart';
 import '../repositories/cloudflare_repository.dart';
 import 'challenge_detection.dart';
 import 'pahe_transport.dart';
@@ -54,17 +55,9 @@ class PaheHttpClient {
   final Random _random;
   final Future<void> Function(Duration) _sleep;
 
-  static final _siteHostPattern = RegExp(
-    r'^(?:[a-z0-9-]+\.)*animepahe\.(?:pw|com|org)$',
-  );
+  bool _isSiteHost(String host) => siteHostPattern.hasMatch(host);
 
-  static final _kwikHostPattern = RegExp(
-    r'^(?:[a-z0-9-]+\.)*kwik\.(?:si|cx|pw|gg|me|net|to|in|cc)$',
-  );
-
-  bool _isSiteHost(String host) => _siteHostPattern.hasMatch(host);
-
-  bool _isKwikHost(String host) => _kwikHostPattern.hasMatch(host);
+  bool _isKwikHost(String host) => kwikHostPattern.hasMatch(host);
 
   Future<Map<String, String>> _headers({
     required bool attachClearance,
@@ -204,6 +197,7 @@ class PaheHttpClient {
       // Single retry owner (decision D5, D-15): the segment downloader
       // owns retries; media byte requests use one attempt at the HTTP layer.
       maxAttempts: 1,
+      cancelToken: cancelToken,
     );
   }
 
@@ -216,6 +210,7 @@ class PaheHttpClient {
     ResponseType responseType = ResponseType.plain,
     Map<String, String> extraHeaders = const {},
     int? maxAttempts,
+    CancelToken? cancelToken,
   }) async {
     final attempts = maxAttempts ?? retry.attempts;
     Object? lastError;
@@ -263,13 +258,26 @@ class PaheHttpClient {
           await _clearance.invalidate();
           throw const ChallengeRequiredException();
         }
-        if (!_isRetryable(status) || attempt == retry.attempts) {
-          lastError = _toAppException(error);
+        // Preserve the real error for every exit path (P6.5 ARCH-03): the
+        // previous code recorded it only on this branch, so a single-attempt
+        // request that slept and then fell out of the loop threw with a null
+        // cause.
+        lastError = _toAppException(error);
+        if (!_isRetryable(status) || attempt >= attempts) {
           break;
         }
-        await _sleep(
-          _retryAfter(error) ?? retry.delayForAttempt(attempt, _random),
-        );
+        // Cap Retry-After at the policy maximum (P6.5 ARCH-03): an uncapped
+        // server value once stalled a single-attempt media request for the
+        // server's full delay while it held a transport slot.
+        final requested = _retryAfter(error) ??
+            retry.delayForAttempt(attempt, _random);
+        await _sleep(requested > retry.maxDelay ? retry.maxDelay : requested);
+        if (cancelToken?.isCancelled ?? false) {
+          throw DioException(
+            requestOptions: error.requestOptions,
+            type: DioExceptionType.cancel,
+          );
+        }
       }
     }
     throw lastError is AppException

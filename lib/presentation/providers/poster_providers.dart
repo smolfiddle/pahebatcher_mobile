@@ -2,17 +2,17 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/http/webview_fetch_transport.dart';
+import '../../data/http/pahe_transport.dart';
 import 'network_providers.dart';
 
-/// Loads poster images through the WebView transport. Cloudflare challenges
-/// image hosts for plain HTTP clients, so bytes come from the WebView engine.
-/// Results are cached in memory; failures return `null` so the UI can show a
-/// placeholder.
+/// Loads poster images through the site transport abstraction. Cloudflare
+/// challenges image hosts for plain HTTP clients, so bytes come from the
+/// browser engine. Results are cached in memory; failures return `null` so
+/// the UI can show a placeholder.
 class PosterLoader {
   PosterLoader(this._transport);
 
-  final WebViewFetchTransport _transport;
+  final PaheTransport _transport;
   final Map<String, Uint8List> _cache = {};
   final Map<String, Future<Uint8List?>> _inflight = {};
   static const _maxEntries = 96;

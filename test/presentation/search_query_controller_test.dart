@@ -25,6 +25,7 @@ class FakeAnimePaheRepository implements AnimePaheRepository {
     String sessionId, {
     int page = 1,
     CancelToken? cancel,
+    String? titleHint,
   }) {
     throw UnimplementedError();
   }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/download_repository.dart';
 import '../../domain/errors.dart';
+import '../../domain/hosts.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/app_config.dart';
 import '../../domain/models/audio_variant.dart';
@@ -31,7 +32,14 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   bool _selecting = false;
 
   AnimeDetailState _state() =>
-      ref.watch(animeDetailControllerProvider(widget.anime.sessionId));
+      ref.watch(
+        animeDetailControllerProvider(
+          (
+            sessionId: widget.anime.sessionId,
+            titleHint: widget.anime.title,
+          ),
+        ),
+      );
 
   void _toggleSelection(AnimeRelease release) {
     setState(() {
@@ -56,19 +64,21 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
         .toList();
     if (releases.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
-    final audio =
-        ref.read(configControllerProvider).valueOrNull?.audio ??
-        AudioVariant.sub;
     try {
       final repository = await ref.read(downloadRepositoryProvider.future);
+      final audio =
+          ref.read(configControllerProvider).valueOrNull?.audio ??
+          AudioVariant.sub;
+      final outcomes = await repository.enqueueMany(
+        widget.anime,
+        [
+          for (final release in releases) release.copyWith(audio: audio),
+        ],
+      );
       var queued = 0;
       var present = 0;
       var reactivated = 0;
-      for (final release in releases) {
-        final outcome = await repository.enqueue(
-          widget.anime,
-          release.copyWith(audio: audio),
-        );
+      for (final outcome in outcomes) {
         switch (outcome.status) {
           case EnqueueStatus.queued:
             queued++;
@@ -115,7 +125,9 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   Widget build(BuildContext context) {
     final state = _state();
     final controller = ref.read(
-      animeDetailControllerProvider(widget.anime.sessionId).notifier,
+      animeDetailControllerProvider(
+        (sessionId: widget.anime.sessionId, titleHint: widget.anime.title),
+      ).notifier,
     );
     final saved =
         ref
@@ -348,11 +360,19 @@ class _ReleaseTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final taskIndex = ref.watch(downloadTaskIndexProvider);
+    // Per-key select (P6.5 PERF-08): the tile rebuilds only when one of its
+    // own tasks changes, not on every emission of the full task list.
     final episodeTasks = <DownloadTask>[];
     for (final audio in AudioVariant.values) {
-      final task =
-          taskIndex[episodeDownloadKey(anime.sessionId, release.number, audio)];
+      final key = episodeDownloadKey(
+        anime.sessionId,
+        release.number,
+        audio,
+        edition: release.edition,
+      );
+      final task = ref.watch(
+        downloadTaskIndexProvider.select((index) => index[key]),
+      );
       if (task != null) episodeTasks.add(task);
     }
     DownloadTask? task;
@@ -492,10 +512,7 @@ class _ReleaseTile extends ConsumerWidget {
   Future<void> _stream(BuildContext context, WidgetRef ref) async {
     final messenger = ScaffoldMessenger.of(context);
     final config = ref.read(configControllerProvider).valueOrNull;
-    final qualityLabel = config?.quality.label ?? '1080p';
-    final quality =
-        int.tryParse(RegExp(r'\d+').firstMatch(qualityLabel)?.group(0) ?? '') ??
-        1080;
+    final quality = qualityFromLabel(config?.quality.label);
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -800,14 +817,20 @@ class _BatchDownloadMenu extends ConsumerWidget {
     // that haven't been fetched yet (audit finding).
     var all = loaded;
     final controller = ref.read(
-      animeDetailControllerProvider(anime.sessionId).notifier,
+      animeDetailControllerProvider(
+        (sessionId: anime.sessionId, titleHint: anime.title),
+      ).notifier,
     );
     while (true) {
-      final state = ref.read(animeDetailControllerProvider(anime.sessionId));
+      final state = ref.read(
+        animeDetailControllerProvider((sessionId: anime.sessionId, titleHint: anime.title)),
+      );
       final detail = state.detail;
       if (detail == null || !detail.hasMorePages) break;
       await controller.loadMore();
-      final updated = ref.read(animeDetailControllerProvider(anime.sessionId));
+      final updated = ref.read(
+        animeDetailControllerProvider((sessionId: anime.sessionId, titleHint: anime.title)),
+      );
       final newReleases = updated.detail?.releases;
       if (newReleases == null || newReleases.length == all.length) break;
       all = newReleases;
@@ -830,11 +853,11 @@ class _BatchDownloadMenu extends ConsumerWidget {
     }
     try {
       final repository = await ref.read(downloadRepositoryProvider.future);
+      final outcomes = await repository.enqueueMany(anime, releases);
       var queued = 0;
       var present = 0;
       var reactivated = 0;
-      for (final release in releases) {
-        final outcome = await repository.enqueue(anime, release);
+      for (final outcome in outcomes) {
         switch (outcome.status) {
           case EnqueueStatus.queued:
             queued++;

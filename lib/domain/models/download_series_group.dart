@@ -1,3 +1,5 @@
+import '../hosts.dart';
+import '../title_key.dart';
 import 'anime.dart';
 import 'download_task.dart';
 
@@ -23,8 +25,8 @@ class DownloadSeriesGroup {
     return Anime(
       sessionId: first.animeSessionId,
       title: first.animeTitle,
-      pageUrl: Uri.parse(
-        'https://animepahe.pw/anime/${first.animeSessionId}',
+      pageUrl: Uri.parse(kTargetUrl).replace(
+        path: '/anime/${first.animeSessionId}',
       ),
       posterUrl: posterUrl ?? first.posterUrl,
     );
@@ -54,15 +56,10 @@ class DownloadSeriesGroup {
       .reduce((a, b) => a.isAfter(b) ? a : b);
 }
 
-String _titleKey(String title) {
-  final collapsed = title.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
-  return collapsed;
-}
-
 List<DownloadSeriesGroup> groupDownloadsBySeries(Iterable<DownloadTask> tasks) {
   final grouped = <String, List<DownloadTask>>{};
   for (final task in tasks) {
-    final title = _titleKey(task.animeTitle);
+    final title = normalizeTitleKey(task.animeTitle);
     final key = title.isEmpty ? task.animeSessionId : title;
     grouped.putIfAbsent(key, () => []).add(task);
   }

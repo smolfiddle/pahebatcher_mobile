@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/data/scraping/kwik_extractor.dart';
-import 'package:pahebatcher/domain/errors.dart';
 
 void main() {
   const packer = JsPacker();
@@ -57,13 +56,6 @@ void main() {
 
     test('returns null when nothing is found', () {
       expect(extractor.extractM3u8('<html>nope</html>'), isNull);
-    });
-
-    test('ensureExtractable throws ExtractionException', () {
-      expect(
-        () => extractor.ensureExtractable('<html>nope</html>'),
-        throwsA(isA<ExtractionException>()),
-      );
     });
   });
 }

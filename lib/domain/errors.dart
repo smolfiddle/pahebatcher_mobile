@@ -29,7 +29,3 @@ class ExtractionException extends AppException {
 class StorageException extends AppException {
   const StorageException(super.message, {super.cause});
 }
-
-class ClearanceExpiredException extends AppException {
-  const ClearanceExpiredException([super.message = 'Clearance expired']);
-}

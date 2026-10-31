@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import '../../domain/errors.dart';
-
 class JsPacker {
   const JsPacker();
 
@@ -105,14 +103,5 @@ class KwikExtractor {
       return escaped;
     }
     return escaped;
-  }
-
-  void ensureExtractable(String html) {
-    final url = extractM3u8(html);
-    if (url == null) {
-      throw const ExtractionException(
-        'No m3u8 URL found in the Kwik page',
-      );
-    }
   }
 }

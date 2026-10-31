@@ -48,6 +48,7 @@ class _PaginatedFakeRepository implements AnimePaheRepository {
     String sessionId, {
     int page = 1,
     CancelToken? cancel,
+    String? titleHint,
   }) async {
     requestedPages.add(page);
     return _page(page);

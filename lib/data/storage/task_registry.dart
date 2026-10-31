@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
 import '../../domain/models/download_task.dart';
+import 'atomic_write.dart';
 
 /// Persists the task list (spec 8.5, tasks root `tasks.json`).
 ///
@@ -103,15 +103,11 @@ class TaskRegistry {
   }
 
   Future<void> _write(List<DownloadTask> tasks) async {
-    await _file.parent.create(recursive: true);
-    final temp = File('${_file.path}.${_tempToken()}.tmp');
     final payload = jsonEncode({
       'schemaVersion': schemaVersion,
       'tasks': tasks.map((task) => task.toJson()).toList(),
     });
-    await temp.writeAsString(payload, flush: true);
-    await debugBeforeRename?.call();
-    await temp.rename(_file.path);
+    await atomicWrite(_file, payload, beforeRename: debugBeforeRename);
   }
 
   /// Awaits the in-flight writer queue. Used by dispose paths and tests.
@@ -119,11 +115,5 @@ class TaskRegistry {
     while (_activeSave != null || _pendingSnapshot != null) {
       await _activeSave;
     }
-  }
-
-  static String _tempToken() {
-    final stamp = DateTime.now().microsecondsSinceEpoch;
-    final salt = Random().nextInt(1 << 32).toRadixString(16);
-    return '$stamp-$salt';
   }
 }

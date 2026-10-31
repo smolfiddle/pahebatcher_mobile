@@ -105,6 +105,15 @@ class FakeTransport implements PaheTransport {
   }
 
   @override
+
+  Future<Uint8List> getImageBytes(Uri uri, {CancelToken? cancelToken}) {
+
+    throw UnimplementedError();
+
+  }
+
+
+  @override
   Future<void> dispose() async {}
 }
 
@@ -279,5 +288,58 @@ void main() {
     expect(transport.textCalls.single.host, 'animepahe.pw');
     expect(transport.pageCalls.single.host, 'kwik.cx');
     expect(adapter.requests.single.uri.host, 'cdn.example.com');
+  });
+
+  test('P6.5 ARCH-03: single-attempt media request fails once with the real error', () async {
+    var attempts = 0;
+    final adapter = FakeAdapter((options) async {
+      attempts++;
+      return jsonBody({'error': 'server'}, status: 500);
+    });
+    final dio = Dio()..httpClientAdapter = adapter;
+    final client = PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      retry: const RetryPolicy(attempts: 5, baseDelay: Duration.zero),
+      sleep: (_) async {},
+    );
+
+    await expectLater(
+      client.getBytes(Uri.parse('https://cdn.example.com/seg0.ts')),
+      throwsA(
+        isA<NetworkException>().having(
+          (error) => error.message,
+          'message',
+          contains('500'),
+        ),
+      ),
+    );
+    expect(attempts, 1);
+  });
+
+  test('P6.5 ARCH-03: retry-after is capped at the policy maximum', () async {
+    var attempt = 0;
+    final slept = <Duration>[];
+    final adapter = FakeAdapter((options) async {
+      attempt++;
+      if (attempt == 1) {
+        return ResponseBody.fromString(
+          '',
+          429,
+          headers: {'retry-after': ['3600']},
+        );
+      }
+      return jsonBody({'ok': true});
+    });
+    final dio = Dio()..httpClientAdapter = adapter;
+    final client = PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      retry: const RetryPolicy(attempts: 3, baseDelay: Duration.zero),
+      sleep: (duration) async => slept.add(duration),
+    );
+
+    await client.getJson(Uri.parse('https://cdn.example.com/data.json'));
+    expect(slept, [const Duration(seconds: 30)]);
   });
 }

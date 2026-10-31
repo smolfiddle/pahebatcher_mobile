@@ -72,11 +72,19 @@ class AnimeDetailState {
 }
 
 class AnimeDetailController extends StateNotifier<AnimeDetailState> {
-  AnimeDetailController(this._repository, this.sessionId)
-    : super(const AnimeDetailState());
+  AnimeDetailController(
+    this._repository,
+    this.sessionId, {
+    this.titleHint,
+  }) : super(const AnimeDetailState());
 
   final AnimePaheRepository _repository;
   final String sessionId;
+
+  /// Real series title from search. The release API no longer returns an
+  /// `anime` block, so this is what keeps SUB/DUB session discovery alive
+  /// (P6.5 ARCH-02).
+  final String? titleHint;
 
   CancelToken? _cancel;
 
@@ -100,7 +108,12 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
     _cancel = token;
     try {
       final next = await _repository
-          .fetchAnime(sessionId, page: page, cancel: token)
+          .fetchAnime(
+            sessionId,
+            page: page,
+            cancel: token,
+            titleHint: titleHint,
+          )
           .timeout(const Duration(seconds: 30));
       if (!mounted || token.isCancelled) return;
       final merged = initial || state.detail == null
@@ -178,10 +191,16 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
   }
 }
 
-final animeDetailControllerProvider = StateNotifierProvider.autoDispose
-    .family<AnimeDetailController, AnimeDetailState, String>((ref, sessionId) {
-      return AnimeDetailController(
-        ref.watch(animePaheRepositoryProvider),
-        sessionId,
-      )..loadInitial();
-    });
+/// Family key carries the series title from search: the release API no
+/// longer returns an `anime` block, so discovery needs the real title
+/// (P6.5 ARCH-02).
+typedef AnimeDetailKey = ({String sessionId, String? titleHint});
+
+final animeDetailControllerProvider = StateNotifierProvider.autoDispose.family<
+    AnimeDetailController, AnimeDetailState, AnimeDetailKey>((ref, key) {
+  return AnimeDetailController(
+    ref.watch(animePaheRepositoryProvider),
+    key.sessionId,
+    titleHint: key.titleHint,
+  )..loadInitial();
+});

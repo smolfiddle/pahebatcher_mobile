@@ -24,10 +24,10 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     });
   }
 
-  Future<void> _validate() async {
+  Future<void> _validate({bool force = false}) async {
     try {
       final repository = await ref.read(downloadRepositoryProvider.future);
-      await repository.validateOutputs();
+      await repository.validateOutputs(force: force);
     } catch (_) {
       // Validation is best-effort; a missing plugin or storage error
       // must not block the Downloads tab.
@@ -94,7 +94,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
           }
           final groups = groupDownloadsBySeries(tasks);
           return RefreshIndicator(
-            onRefresh: _validate,
+            onRefresh: () => _validate(force: true),
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(vertical: 8),
               itemCount: groups.length,

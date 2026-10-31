@@ -31,8 +31,14 @@ DownloadSettings settingsFromConfig(AppConfig config) => DownloadSettings(
 String episodeDownloadKey(
   String animeSessionId,
   int episodeNumber,
-  AudioVariant audio,
-) => DownloadTask.buildDedupeKey(animeSessionId, episodeNumber, audio);
+  AudioVariant audio, {
+  String? edition,
+}) => DownloadTask.buildDedupeKey(
+  animeSessionId,
+  episodeNumber,
+  audio,
+  edition: edition,
+);
 
 final downloadNotificationServiceProvider =
     Provider<DownloadNotificationService>((ref) {
@@ -48,8 +54,13 @@ final externalPlayerProvider = Provider<ExternalPlayer>((ref) {
 final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
   ref,
 ) async {
-  final configAsync = ref.watch(configControllerProvider);
-  final config = configAsync.valueOrNull ?? const AppConfig();
+  // One-shot read (P6.5 PERF-01): watching the config provider here rebuilt
+  // this provider — and disposed the running repository, deleting in-flight
+  // segment stores — on every settings change. Runtime knobs (quality,
+  // concurrency, retry) are read live through the settings closure below;
+  // structural paths (outputDir, publish target) require an app restart.
+  final config =
+      ref.read(configControllerProvider).valueOrNull ?? const AppConfig();
   final support = await getApplicationSupportDirectory();
   final tasksRoot = Directory(p.join(support.path, 'download_tasks'));
   await tasksRoot.create(recursive: true);
@@ -87,21 +98,25 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
   // queue of only paused/failed/completed tasks must not hold the
   // foreground service. One owner only: this subscription.
   var serviceRunning = false;
+  var lastNotificationText = '';
   final subscription = repository.watchTasks().listen((tasks) {
     final runnable = tasks.any((task) => task.isRunnable);
-    if (runnable && !serviceRunning) {
-      serviceRunning = true;
-      unawaited(
-        service.ensureRunning(DownloadNotificationService.describe(tasks)),
-      );
-    } else if (runnable) {
-      unawaited(
-        service.ensureRunning(DownloadNotificationService.describe(tasks)),
-      );
-    } else if (serviceRunning) {
-      serviceRunning = false;
-      unawaited(service.stop());
+    final text = DownloadNotificationService.describe(tasks);
+    if (!runnable) {
+      if (serviceRunning) {
+        serviceRunning = false;
+        lastNotificationText = '';
+        unawaited(service.stop());
+      }
+      return;
     }
+    // Fast path (P6.5 PERF-07): with the service known-running and an
+    // unchanged aggregate text, skip the isRunningService method-channel
+    // round trip that ensureRunning performs before its own text compare.
+    if (serviceRunning && text == lastNotificationText) return;
+    serviceRunning = true;
+    lastNotificationText = text;
+    unawaited(service.ensureRunning(text));
   });
   ref.onDispose(() {
     unawaited(subscription.cancel());
@@ -130,6 +145,7 @@ final downloadTaskIndexProvider = Provider<Map<String, DownloadTask>>((ref) {
       task.animeSessionId,
       task.episodeNumber,
       task.audio,
+      edition: task.edition,
     );
     final existing = index[key];
     if (existing == null) {

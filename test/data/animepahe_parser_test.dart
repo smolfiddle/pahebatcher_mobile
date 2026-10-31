@@ -158,6 +158,50 @@ void main() {
       expect(detail.anime.year, 2002);
     });
 
+    test('parses the live payload shape without an anime block', () {
+      // Captured 2026-10-31: m=release returns no top-level `anime` object
+      // (P6.5 ARCH-02). Releases must still parse; the anime falls back.
+      final json = jsonDecode('''
+{
+  "current_page": 1,
+  "last_page": 3,
+  "total": 24,
+  "data": [
+    {
+      "id": 36600,
+      "anime_id": 4,
+      "episode": 1,
+      "episode2": 0,
+      "edition": "",
+      "title": "Enter",
+      "snapshot": "",
+      "disc": "",
+      "audio": "jpn",
+      "duration": "00:25:00",
+      "session": "ep-live-1",
+      "filler": 0,
+      "created_at": "2019-12-12 09:53:44"
+    }
+  ]
+}
+''') as Map<String, dynamic>;
+      final fallback = Anime(
+        sessionId: 'live-session',
+        title: 'Anime live-session',
+        pageUrl: base.replace(path: '/anime/live-session'),
+      );
+      final liveDetail = parser.parseReleasePage(
+        json,
+        base: base,
+        animeSessionId: 'live-session',
+        fallbackAnime: fallback,
+      )!;
+      expect(liveDetail.releases, hasLength(1));
+      expect(liveDetail.releases.single.number, 1);
+      expect(liveDetail.releases.single.audio, AudioVariant.sub);
+      expect(liveDetail.anime.title, 'Anime live-session');
+    });
+
     test('keeps both audio variants and heuristics', () {
       final releases = detail.releases;
       expect(releases, hasLength(3));

@@ -1,4 +1,4 @@
-const String kTargetUrl = 'https://animepahe.pw/';
+export '../../domain/hosts.dart' show kTargetUrl;
 
 const String kDefaultUserAgent =
     'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 '

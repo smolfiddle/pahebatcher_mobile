@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:lm_video_download/lm_video_download.dart';
 
 import '../../domain/errors.dart';
+import '../../domain/hosts.dart';
 import '../../domain/models/stream_info.dart';
 import '../http/pahe_http_client.dart';
 
@@ -106,16 +108,18 @@ class HlsEngine {
         'expected 16',
       );
     }
-    return HlsDecryptor.decrypt(
-      encryptedData: data,
-      keyBytes: keyBytes,
-      keyConfig: HlsEncryptionKey(
-        method: 'AES-128',
-        url: keyUri.toString(),
-        ivHex: plan.ivHex,
-      ),
-      segmentIndex: index,
-      mediaSequenceStart: plan.mediaSequence,
+    // Decrypt off the UI isolate (P6.5 PERF-04): the pure-Dart pointycastle
+    // AES-CBC pass took ~100-400ms per multi-MB segment on the main isolate,
+    // and with the engine deliberately on the main isolate (spec 8.3
+    // amendment) that landed on the UI thread. Only primitives cross the
+    // boundary; the key config is rebuilt inside.
+    return decryptSegmentInIsolate(
+      data,
+      keyBytes,
+      keyUri.toString(),
+      plan.ivHex,
+      index,
+      plan.mediaSequence,
     );
   }
 
@@ -150,11 +154,7 @@ class HlsEngine {
     List<HlsVariantStream> variants,
     String qualityLabel,
   ) {
-    final target =
-        int.tryParse(
-          RegExp(r'\d+').firstMatch(qualityLabel)?.group(0) ?? '',
-        ) ??
-        1080;
+    final target = qualityFromLabel(qualityLabel);
 
     HlsVariantStream? best;
     int? bestHeight;
@@ -182,4 +182,31 @@ class HlsEngine {
     if (match != null) return int.tryParse(match.group(2)!);
     return int.tryParse(resolution);
   }
+}
+
+/// Decrypts one segment off the main isolate (P6.5 PERF-04). Top-level so
+/// the [Isolate.run] closure captures no receiver state — an instance-method
+/// closure captures `this` (and with it the unsendable key cache) and fails
+/// to spawn.
+Future<Uint8List> decryptSegmentInIsolate(
+  Uint8List data,
+  Uint8List keyBytes,
+  String keyUrl,
+  String? ivHex,
+  int segmentIndex,
+  int mediaSequenceStart,
+) {
+  return Isolate.run(() {
+    return HlsDecryptor.decrypt(
+      encryptedData: data,
+      keyBytes: keyBytes,
+      keyConfig: HlsEncryptionKey(
+        method: 'AES-128',
+        url: keyUrl,
+        ivHex: ivHex,
+      ),
+      segmentIndex: segmentIndex,
+      mediaSequenceStart: mediaSequenceStart,
+    );
+  });
 }

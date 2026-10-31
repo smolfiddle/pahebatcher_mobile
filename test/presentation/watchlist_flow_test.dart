@@ -35,6 +35,7 @@ class _FakeAnimeRepository implements AnimePaheRepository {
     String sessionId, {
     int page = 1,
     CancelToken? cancel,
+    String? titleHint,
   }) async {
     return AnimeDetail(
       anime: _anime,

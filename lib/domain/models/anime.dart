@@ -30,6 +30,7 @@ class AnimeRelease {
     this.title,
     this.fansub,
     this.snapshotUrl,
+    this.edition,
   });
 
   final int number;
@@ -41,6 +42,11 @@ class AnimeRelease {
   final String? fansub;
   final String? snapshotUrl;
 
+  /// Release edition from the live API (`edition`, e.g. a TV/BD re-release
+  /// tag). Empty on most series; when present it participates in the content
+  /// identity so two editions of one episode do not collide (P6.5 ARCH-05).
+  final String? edition;
+
   AnimeRelease copyWith({AudioVariant? audio}) {
     return AnimeRelease(
       number: number,
@@ -51,6 +57,7 @@ class AnimeRelease {
       title: title,
       fansub: fansub,
       snapshotUrl: snapshotUrl,
+      edition: edition,
     );
   }
 }

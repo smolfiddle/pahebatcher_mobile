@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../domain/models/watchlist_entry.dart';
+import '../storage/atomic_write.dart';
 
 typedef WatchlistDirectoryProvider = Future<Directory> Function();
 
@@ -47,15 +48,9 @@ class WatchlistRepository {
 
   Future<void> save(List<WatchlistEntry> entries) async {
     final file = await watchlistFile();
-    final directory = file.parent;
-    if (!await directory.exists()) {
-      await directory.create(recursive: true);
-    }
-    final temp = File('${file.path}.tmp');
-    await temp.writeAsString(
-      jsonEncode(entries.map((entry) => entry.toJson()).toList()),
-      flush: true,
-    );
-    await temp.rename(file.path);
+    // atomicWrite (P6.5 ARCH-07): the fixed-name `.tmp` here was the N22
+    // torn-write race — two overlapping toggles/relinks could interleave the
+    // write and rename of the same temp file.
+    await atomicWrite(file, jsonEncode(entries.map((entry) => entry.toJson()).toList()));
   }
 }

@@ -1,6 +1,7 @@
 import 'package:html/parser.dart' as html_parser;
 
 import '../../domain/errors.dart';
+import '../../domain/hosts.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/audio_variant.dart';
 
@@ -118,6 +119,7 @@ class AnimePaheParser {
       title: title == null || title == '?' ? null : title,
       fansub: _string(item['fansub']),
       snapshotUrl: _snapshot(_string(item['snapshot'])),
+      edition: _string(item['edition']),
     );
   }
 
@@ -127,11 +129,6 @@ class AnimePaheParser {
     return null;
   }
 
-  static final RegExp _kwikHostPattern = RegExp(
-    r'^https?://(?:[a-z0-9-]+\.)*kwik\.(?:si|cx|pw|gg|me|net|to|in|cc)/',
-    caseSensitive: false,
-  );
-
   List<ResolutionEntry> parseResolutionButtons(String html) {
     final document = html_parser.parse(html);
     final menu = document.querySelector('#resolutionMenu');
@@ -140,7 +137,7 @@ class AnimePaheParser {
     final entries = <ResolutionEntry>[];
     for (final button in menu.querySelectorAll('button')) {
       final src = button.attributes['data-src'];
-      if (src == null || !_kwikHostPattern.hasMatch(src)) continue;
+      if (src == null || !kwikUrlPattern.hasMatch(src)) continue;
 
       int? height = int.tryParse(button.attributes['data-resolution'] ?? '');
       if (height == null) {

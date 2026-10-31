@@ -73,6 +73,14 @@ class SearchQueryController extends StateNotifier<SearchState> {
     } on AppException catch (error) {
       if (!mounted || token.isCancelled) return;
       state = SearchState(query: query, error: error);
+    } catch (error) {
+      // Align with the detail controller's catch-all (P6.5 ARCH-15): an
+      // unexpected throw must not escape the StateNotifier.
+      if (!mounted || token.isCancelled) return;
+      state = SearchState(
+        query: query,
+        error: NetworkException('Search failed', cause: error),
+      );
     }
   }
 

@@ -102,6 +102,7 @@ class FakeAnimePahe implements AnimePaheRepository {
     String sessionId, {
     int page = 1,
     CancelToken? cancel,
+    String? titleHint,
   }) {
     throw UnimplementedError();
   }
@@ -109,6 +110,18 @@ class FakeAnimePahe implements AnimePaheRepository {
   @override
   Future<List<Anime>> search(String query, {CancelToken? cancel}) {
     throw UnimplementedError();
+  }
+}
+
+class CountingRegistry extends TaskRegistry {
+  CountingRegistry(Directory root) : super(root: root);
+
+  int saves = 0;
+
+  @override
+  Future<void> save(List<DownloadTask> tasks) async {
+    saves++;
+    await super.save(tasks);
   }
 }
 
@@ -209,11 +222,12 @@ void main() {
     bool keepTemp = false,
     PublishFile? publish,
     Future<Uint8List?> Function(String url)? posterBytes,
+    TaskRegistry? registry,
   }) {
     return DefaultDownloadRepository(
       animePahe: FakeAnimePahe(m3u8Url),
       engine: HlsEngine(http: client),
-      registry: TaskRegistry(root: tasksRoot),
+      registry: registry ?? TaskRegistry(root: tasksRoot),
       tasksRoot: tasksRoot,
       libraryRoot: libraryRoot,
       settings: () => DownloadSettings(
@@ -792,6 +806,82 @@ void main() {
     // With autoRetry=false, only the HTTP layer's single attempt fires.
     // PaheHttpClient has retry.attempts=2 in tests, so allow 2.
     expect(segmentRequests, lessThanOrEqualTo(2));
+    await repo.dispose();
+  });
+
+  test('P6.5 ARCH-01: dispose keeps segment stores on disk', () async {
+    final hold = Completer<void>();
+    final client = await clientFor(2, holdSegments: hold);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.downloading)
+        .timeout(const Duration(seconds: 10));
+    final storeDir = Directory('${tasksRoot.path}/${task.taskId}');
+    // The store directory appears once the plan resolves and the manifest
+    // initializes; wait for it so the test proves dispose preserves a real
+    // store.
+    for (var i = 0; i < 50 && !await storeDir.exists(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(await storeDir.exists(), isTrue);
+
+    await repo.dispose();
+    hold.complete();
+
+    expect(await storeDir.exists(), isTrue);
+  });
+
+  test('P6.5 ARCH-10: resume during an active download keeps the run', () async {
+    final hold = Completer<void>();
+    final client = await clientFor(2, holdSegments: hold);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.downloading)
+        .timeout(const Duration(seconds: 10));
+
+    await repo.resume(task.taskId);
+
+    expect(repo.tasks.single.state, TaskState.downloading);
+    hold.complete();
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+    expect(done.state, TaskState.completed);
+    expect(repo.tasks, hasLength(1));
+    await repo.dispose();
+  });
+
+  test('P6.5 PERF-09: enqueueMany persists once for the batch', () async {
+    final client = await clientFor(1);
+    final registry = CountingRegistry(tasksRoot);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      registry: registry,
+    );
+
+    final outcomes = await repo.enqueueMany(
+      anime(),
+      [release(number: 1), release(number: 2), release(number: 3)],
+    );
+
+    expect(outcomes.map((outcome) => outcome.status),
+        everyElement(EnqueueStatus.queued));
+    expect(registry.saves, 1);
+    expect(repo.tasks, hasLength(3));
     await repo.dispose();
   });
 
