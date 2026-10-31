@@ -106,7 +106,15 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
       final merged = initial || state.detail == null
           ? next
           : state.detail!.appendPage(next);
-      state = state.copyWith(detail: merged, clearError: true);
+      // Reset the loading flags here: copyWith preserves the pre-load
+      // `true` values, and loadMore gates on them, so a stale `true`
+      // permanently blocks page 2 (30-release cap, fixed 2026-10-31).
+      state = state.copyWith(
+        detail: merged,
+        clearError: true,
+        loadingInitial: false,
+        loadingMore: false,
+      );
       if (initial && merged.releases.isNotEmpty) {
         await _probeAvailability(merged.releases.first, token);
       }
