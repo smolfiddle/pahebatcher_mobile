@@ -266,6 +266,8 @@ dart format .
   new-episode checks and no auto-download. Episode discovery belongs to
   external trackers; the watchlist stays a manual list with session
   relinking, and opening an entry always shows the live episode list.
+- **Changing the download location** applies after an app restart (the
+  engine is built once at launch; other settings apply immediately).
 
 ---
 
