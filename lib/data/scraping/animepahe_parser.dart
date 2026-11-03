@@ -60,10 +60,10 @@ class AnimePaheParser {
 
     final animeJson = json['anime'];
     final anime = animeJson is Map<String, dynamic>
-        ? parseSearchItem(
-                {...animeJson, 'session': animeSessionId},
-                base: base,
-              ) ??
+        ? parseSearchItem({
+                ...animeJson,
+                'session': animeSessionId,
+              }, base: base) ??
               fallbackAnime
         : fallbackAnime;
 
@@ -142,19 +142,27 @@ class AnimePaheParser {
       int? height = int.tryParse(button.attributes['data-resolution'] ?? '');
       if (height == null) {
         final text = button.text.trim();
-        final match = RegExp(r'^(\d+)\s*p', caseSensitive: false)
-            .firstMatch(text);
+        final match = RegExp(
+          r'^(\d+)\s*p',
+          caseSensitive: false,
+        ).firstMatch(text);
         if (match == null) continue;
         height = int.tryParse(match.group(1)!);
       }
       if (height == null) continue;
 
-      final attrDump = button.attributes.toString().toLowerCase();
+      // `data-audio` is authoritative (live play pages use jpn/eng). Only
+      // when it is absent do we fall back to the scoped class/text signals
+      // from the reference implementation. The old check scanned the WHOLE
+      // attribute dump for "eng", so a fansub name or a Kwik URL containing
+      // "eng" mislabeled every SUB button as DUB — the observed "defaults to
+      // dub even though SUB exists" defect (2026-11-03).
+      final dataAudio = button.attributes['data-audio']?.trim().toLowerCase();
+      final classAttr = button.attributes['class']?.toLowerCase() ?? '';
       final text = button.text.toLowerCase();
-      final isDub =
-          button.attributes['data-audio']?.toLowerCase() == 'eng' ||
-          attrDump.contains('eng') ||
-          text.contains('dub');
+      final isDub = dataAudio != null && dataAudio.isNotEmpty
+          ? dataAudio == 'eng' || dataAudio == 'english' || dataAudio == 'dub'
+          : classAttr.contains('eng') || text.contains('dub');
 
       final fansub =
           button.attributes['data-fansub'] ??

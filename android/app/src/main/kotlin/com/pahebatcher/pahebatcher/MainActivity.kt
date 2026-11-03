@@ -186,6 +186,30 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun deleteMediaEntries(
+        collection: Uri,
+        selector: String,
+        args: Array<String>,
+    ) {
+        val ids = mutableListOf<Long>()
+        contentResolver.query(
+            collection,
+            arrayOf(MediaStore.Downloads._ID),
+            selector,
+            args,
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) ids.add(cursor.getLong(0))
+        }
+        for (id in ids) {
+            contentResolver.delete(
+                ContentUris.withAppendedId(collection, id),
+                null,
+                null,
+            )
+        }
+    }
+
     private fun copyToDownloads(
         source: File,
         folder: String,
@@ -207,21 +231,23 @@ class MainActivity : FlutterActivity() {
             val selector =
                 "${MediaStore.Downloads.RELATIVE_PATH}=? AND " +
                     "${MediaStore.Downloads.DISPLAY_NAME}=?"
-            contentResolver.query(
+            deleteMediaEntries(
                 collection,
-                arrayOf(MediaStore.Downloads._ID),
                 selector,
                 arrayOf(storedPath, source.name),
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val id = cursor.getLong(0)
-                    contentResolver.delete(
-                        ContentUris.withAppendedId(collection, id),
-                        null,
-                        null,
-                    )
-                }
+            )
+            // Posters were accumulating as poster (1).jpg ... poster (13).jpg:
+            // MediaStore renamed the re-inserted image instead of replacing
+            // it. A poster is series-level, so drop every poster* row in this
+            // folder before inserting the fresh one (episodes keep exact-name
+            // replacement).
+            if (mimeType.startsWith("image/") && source.name.startsWith("poster")) {
+                deleteMediaEntries(
+                    collection,
+                    "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND " +
+                        "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
+                    arrayOf("$relativePath/%", "poster%"),
+                )
             }
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, source.name)

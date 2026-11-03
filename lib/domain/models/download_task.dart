@@ -81,6 +81,7 @@ class DownloadTask {
     this.queueSequence,
     this.playlistHash,
     this.runGeneration = 0,
+    this.autoRetries = 0,
   });
 
   /// Parses one persisted task. Returns null only when the identity fields
@@ -134,6 +135,7 @@ class DownloadTask {
           ? json['playlistHash'] as String
           : null,
       runGeneration: (json['runGeneration'] as num?)?.toInt() ?? 0,
+      autoRetries: (json['autoRetries'] as num?)?.toInt() ?? 0,
       createdAt: createdAt,
       updatedAt: updatedAt ?? createdAt,
     );
@@ -169,6 +171,11 @@ class DownloadTask {
 
   /// Generation of the last admitted run. Diagnostics only.
   final int runGeneration;
+
+  /// How many times this task was automatically re-queued by the repository
+  /// after a failure (D-range: task-level auto-retry, max 3 attempts backed
+  /// by [_maxAutoRetries]). Manual requeue/resume resets it.
+  final int autoRetries;
 
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -225,6 +232,8 @@ class DownloadTask {
     int? queueSequence,
     String? playlistHash,
     int? runGeneration,
+    int? autoRetries,
+    bool resetAutoRetries = false,
     DateTime? updatedAt,
   }) {
     return DownloadTask(
@@ -247,6 +256,7 @@ class DownloadTask {
       queueSequence: queueSequence ?? this.queueSequence,
       playlistHash: playlistHash ?? this.playlistHash,
       runGeneration: runGeneration ?? this.runGeneration,
+      autoRetries: autoRetries ?? (resetAutoRetries ? 0 : this.autoRetries),
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -272,6 +282,7 @@ class DownloadTask {
     'queueSequence': queueSequence,
     'playlistHash': playlistHash,
     'runGeneration': runGeneration,
+    'autoRetries': autoRetries,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };

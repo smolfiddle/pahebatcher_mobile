@@ -75,13 +75,9 @@ class _RouteTransport implements PaheTransport {
   }
 
   @override
-
   Future<Uint8List> getImageBytes(Uri uri, {CancelToken? cancelToken}) {
-
     throw UnimplementedError();
-
   }
-
 
   @override
   Future<void> dispose() async {}
@@ -159,7 +155,10 @@ void main() {
     });
     repository = build(transport);
 
-    final detail = await repository.fetchAnime('dub-session', titleHint: 'Naruto');
+    final detail = await repository.fetchAnime(
+      'dub-session',
+      titleHint: 'Naruto',
+    );
 
     expect(detail.releases, hasLength(4));
     expect(detail.availableAudio, [AudioVariant.sub, AudioVariant.dub]);
@@ -233,6 +232,31 @@ void main() {
 
     expect(detail.releases, hasLength(1));
     expect(detail.availableAudio, [AudioVariant.dub]);
+  });
+
+  test('requested audio missing fails instead of substituting DUB', () async {
+    const playUrl = 'https://animepahe.pw/play/anime-1/ep-1';
+    transport = _RouteTransport({
+      playUrl:
+          '<div id="resolutionMenu">'
+          '<button data-src="https://kwik.si/e/dub" data-resolution="1080"'
+          ' data-audio="eng">1080p \u00b7 Dub</button>'
+          '</div>',
+    });
+    repository = build(transport);
+
+    await expectLater(
+      repository.resolveStream(
+        AnimeRelease(
+          number: 1,
+          sessionId: 'ep-1',
+          animeSessionId: 'anime-1',
+          audio: AudioVariant.sub,
+          playUrl: Uri.parse(playUrl),
+        ),
+      ),
+      throwsA(isA<ExtractionException>()),
+    );
   });
 
   test('drift tripwire: unparseable items surface as ParseException', () async {

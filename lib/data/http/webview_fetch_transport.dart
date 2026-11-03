@@ -102,7 +102,14 @@ class WebViewFetchTransport implements PaheTransport {
     if (cancelToken?.isCancelled ?? false) {
       throw _cancelled(uri);
     }
+    // Exclusive navigation (v1.1.1 hang fix): a Kwik page load during a
+    // running download (retry-resolution, prefetch) must pause media
+    // admissions and drain the wave first, or it destroys the media page's
+    // JS context with segment fetches in flight. Inside the try so any
+    // failure before the finally still releases the site turn.
     try {
+      _siteWaiting = true;
+      await _drainMediaWave();
       await _serializedNavigate(
         controller,
         uri,
@@ -112,9 +119,9 @@ class WebViewFetchTransport implements PaheTransport {
       if (cancelToken?.isCancelled ?? false) {
         throw _cancelled(uri);
       }
-      final result = await controller.evaluateJavascript(
-        source: 'document.documentElement.outerHTML;',
-      );
+      final result = await controller
+          .evaluateJavascript(source: 'document.documentElement.outerHTML;')
+          .timeout(requestTimeout);
       final html = result?.toString() ?? '';
       if (kDebugMode) {
         debugPrint(
@@ -135,7 +142,11 @@ class WebViewFetchTransport implements PaheTransport {
         data: html,
       );
     } finally {
+      // End the site turn only after returning to the site origin: ending
+      // it first would resume media admissions while the shared WebView is
+      // still navigating (mid-wave teardown again).
       await _returnToSite(controller);
+      _endSiteTurn();
     }
   }
 
@@ -190,7 +201,12 @@ class WebViewFetchTransport implements PaheTransport {
       } else {
         _mediaInFlight--;
         if (_mediaInFlight == 0) {
+          // Complete AND clear the drain (v1.1.1 hang fix): leaving the
+          // completed completer in the field made every later drain-wait
+          // return instantly, so site navigations tore down the media page's
+          // JS while segment fetches were still running.
           final drain = _mediaDrain;
+          _mediaDrain = null;
           if (drain != null && !drain.isCompleted) {
             drain.complete();
           }
@@ -236,7 +252,12 @@ class WebViewFetchTransport implements PaheTransport {
       );
     }
     try {
-      await controller.evaluateJavascript(source: _bytesScript(id, uri));
+      // Timeout the evaluate itself (v1.1.1 hang fix): evaluateJavascript has
+      // no internal timeout, and one issued while the page is being torn
+      // down never returns — parking the segment worker forever.
+      await controller
+          .evaluateJavascript(source: _bytesScript(id, uri))
+          .timeout(requestTimeout);
       final encoded = await completer.future.timeout(requestTimeout);
       // Errors arrive as structured DioExceptions from _handleMediaResult;
       // the previous ERROR-string branches here were unreachable (P6.5
@@ -334,9 +355,13 @@ class WebViewFetchTransport implements PaheTransport {
     final completer = Completer<String>();
     _imageCompleter = completer;
     // Hold a site turn across the whole image operation (P6.5 PERF-02):
-    // images navigate the shared WebView just like site fetches.
-    _siteWaiting = true;
+    // images navigate the shared WebView just like site fetches, so the
+    // in-flight media wave must drain first (v1.1.1 hang fix — this path
+    // previously navigated regardless of running segment fetches). Inside
+    // the try so failures still release the site turn.
     try {
+      _siteWaiting = true;
+      await _drainMediaWave();
       await _serializedNavigate(
         controller,
         uri,
@@ -346,7 +371,9 @@ class WebViewFetchTransport implements PaheTransport {
       if (cancelToken?.isCancelled ?? false) {
         throw _cancelled(uri);
       }
-      await controller.evaluateJavascript(source: _imageScript());
+      await controller
+          .evaluateJavascript(source: _imageScript())
+          .timeout(requestTimeout);
       final encoded = await completer.future.timeout(requestTimeout);
       // Errors arrive as structured DioExceptions from _handleImageResult
       // (P6.5 ARCH-08 unified the image protocol with the media protocol).
@@ -509,9 +536,9 @@ class WebViewFetchTransport implements PaheTransport {
     final cached = _pageUserAgent;
     if (cached != null) return cached;
     try {
-      final raw = await controller.evaluateJavascript(
-        source: 'navigator.userAgent;',
-      );
+      final raw = await controller
+          .evaluateJavascript(source: 'navigator.userAgent;')
+          .timeout(requestTimeout);
       final ua = raw
           ?.toString()
           .replaceAll('; wv', '')
@@ -535,10 +562,7 @@ class WebViewFetchTransport implements PaheTransport {
     // pinned at the cap, so site requests froze behind entire download
     // waves. Pausing admissions here lets the in-flight wave finish.
     _siteWaiting = true;
-    if (_mediaInFlight > 0) {
-      _mediaDrain ??= Completer<void>();
-      await _mediaDrain!.future;
-    }
+    await _drainMediaWave();
     final now = _currentPageUrl;
     if (now != null && !now.startsWith(kTargetUrl)) {
       try {
@@ -546,6 +570,19 @@ class WebViewFetchTransport implements PaheTransport {
       } catch (_) {
         // Best effort; a later site fetch retries the return.
       }
+    }
+  }
+
+  /// Waits until no media fetch is in flight. A FRESH completer per wait:
+  /// the v1.1.0 hang kept the first (completed) completer in [_mediaDrain],
+  /// so every subsequent wait returned immediately and the caller navigated
+  /// the shared WebView mid-wave, destroying the media page's JS context
+  /// with segment fetches still pending (downloads froze near completion
+  /// until their 60s timeouts escaped, one retry at a time).
+  Future<void> _drainMediaWave() async {
+    while (_mediaInFlight > 0) {
+      final drain = _mediaDrain = Completer<void>();
+      await drain.future;
     }
   }
 
@@ -576,9 +613,15 @@ class WebViewFetchTransport implements PaheTransport {
       ..removeWhere((key, _) => _forbiddenHeaders.contains(key.toLowerCase()));
 
     try {
-      await controller.evaluateJavascript(
-        source: _script(id: id, uri: uri, headers: safeHeaders),
-      );
+      // Timeout on the injector itself (v1.1.1 hang fix): an orphaned
+      // evaluate on a navigating/destroyed page can never call back, and
+      // this runs serialized on the tail — one parked evaluate would block
+      // every later site fetch and image load forever.
+      await controller
+          .evaluateJavascript(
+            source: _script(id: id, uri: uri, headers: safeHeaders),
+          )
+          .timeout(requestTimeout);
       final response = await completer.future.timeout(requestTimeout);
       if (cancelToken?.isCancelled ?? false) {
         throw _cancelled(uri);

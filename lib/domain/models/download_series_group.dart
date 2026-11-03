@@ -25,9 +25,9 @@ class DownloadSeriesGroup {
     return Anime(
       sessionId: first.animeSessionId,
       title: first.animeTitle,
-      pageUrl: Uri.parse(kTargetUrl).replace(
-        path: '/anime/${first.animeSessionId}',
-      ),
+      pageUrl: Uri.parse(
+        kTargetUrl,
+      ).replace(path: '/anime/${first.animeSessionId}'),
       posterUrl: posterUrl ?? first.posterUrl,
     );
   }
@@ -50,6 +50,18 @@ class DownloadSeriesGroup {
 
   int get failedCount =>
       tasks.where((task) => task.state == TaskState.failed).length;
+
+  int get totalSegments =>
+      tasks.fold(0, (sum, task) => sum + task.totalSegments);
+
+  int get completedSegments =>
+      tasks.fold(0, (sum, task) => sum + task.completedSegments);
+
+  /// Aggregate progress across every task, or null before any plan exists.
+  double? get progress {
+    if (totalSegments <= 0) return null;
+    return completedSegments / totalSegments;
+  }
 
   DateTime get latestCreatedAt => tasks
       .map((task) => task.createdAt)

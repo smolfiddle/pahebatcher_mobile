@@ -136,6 +136,17 @@ void main() {
       expect(loaded.single.playUrl.host, 'animepahe.pw');
     });
 
+    test('persists the queue-wide pause flag', () async {
+      await registry.save([task(TaskState.paused)], queuePaused: true);
+
+      final state = await registry.loadState();
+      expect(state.queuePaused, isTrue);
+      expect(state.tasks.single.state, TaskState.paused);
+
+      await registry.save(state.tasks, queuePaused: false);
+      expect((await registry.loadState()).queuePaused, isFalse);
+    });
+
     test('corrupt registry yields empty list instead of crashing', () async {
       await File('${root.path}/tasks.json').writeAsString('{oops');
 

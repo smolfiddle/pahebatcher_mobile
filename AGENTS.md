@@ -9,13 +9,17 @@ downloads UX) + P6 hardening (audit fixes) + P6.5 optimization round
 (2026-10-31, `docs/P6_5_EVIDENCE.md`) implemented. P5 reconciliation is
 DESCOPED (2026-10-31, spec 6.8 amendment): watchlist stays manual +
 relinking. P6.5 fixed 26 of 27 swarm findings (`docs/OPTIMIZATION_SWARM_2026-10-31.md`);
-the §5.1 component split (ARCH-04) is deferred with reason. Transport
-changes (PERF-02/05) still need device verification on the TECNO KL6.
-In-app `media_kit` playback is descoped permanently (2026-10-21): external
-player is the product decision. Phase 3 is developer-verified and accepted;
-T-10 waived. Evidence: `docs/P0_EVIDENCE.md` through `docs/P6_5_EVIDENCE.md`.
-Spec 8.2 and 8.6 carry approved transport/referer amendments; 8.4 carries
-the external-player and P4-descoping amendments.
+the §5.1 component split (ARCH-04) is deferred with reason. The 2026-11-03
+fix round addresses the v1.1.0 shared-WebView hang (downloads/streams stalled
+at the buffer boundary and retry hung), the 19-second external-player stall
+(proxy backpressure + WebView media drain), the batch SUB/DUB default, and adds
+persisted queue pause/resume/retry-failed plus the downloads UX pass. Evidence:
+`docs/V1_1_1_FIX_EVIDENCE.md`. In-app `media_kit` playback is descoped
+permanently (2026-10-21): external player is the product decision. Phase 3 is
+developer-verified and accepted; T-10 waived. Evidence: `docs/P0_EVIDENCE.md`
+through `docs/P6_5_EVIDENCE.md`. Spec 6.5, 8.2, 8.4, 9.2 and 11.2 carry the
+2026-11-03 amendments; 8.4 also carries the external-player and P4-descoping
+amendments.
 
 ## Non-negotiables
 

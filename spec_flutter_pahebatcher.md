@@ -425,6 +425,18 @@ the episode action sheet.
 | FR-5.7 | Users SHALL be able to pause and resume a task.                                                                           |
 | FR-5.8 | On process restart, tasks found in `downloading` or `assembling` state SHALL be offered for resume.                       |
 
+**Amendment 2026-11-03 (approved fix round).** The batch path SHALL determine
+audio from the series-level play-page availability, not only the release
+feed's `audio` field. When the requested audio is available, the task SHALL
+keep the episode's play URL and request that audio; the resolver SHALL fail a
+task with a clear "requested audio not available" error rather than
+substituting another audio. A queue-wide pause SHALL pause every non-terminal
+task, hold new admissions (new queue entries are created paused), and survive
+process restart. Resume-all releases paused tasks; retry-failed re-queues
+failed tasks with a fresh auto-retry budget. Task-level auto-retry SHALL
+re-queue only transient network failures (max 3, 10/20/40 s) and SHALL be
+suppressed while the queue is paused.
+
 #### 6.6 Segment Store & Recovery
 
 | ID     | Requirement                                                                                         |
@@ -638,6 +650,15 @@ hidden WebView (`fetch()` from the cleared Kwik origin; the CDN allows any
 origin) instead of Dio. CDN requests MUST carry the Kwik page URL as
 `Referer`; a site-origin referer also returns 403.
 
+**Amendment 2026-11-03 (approved fix round).** The hidden WebView is one page
+shared by site, image and media requests. A site or image navigation SHALL
+drain the in-flight media wave first, and SHALL release the site turn in a
+`finally` block. Every `evaluateJavascript` call SHALL be bounded by the
+transport timeout. A drain wait SHALL use a fresh completer per wait; a
+completed drain completer SHALL never be reused. This prevents the v1.1.0
+shared-WebView hang that froze downloads and streams at the buffer boundary
+and made a manual retry hang as well.
+
 **Atomic Write Contract**
 
 ```dart
@@ -792,6 +813,14 @@ fail on the proxy stream. If mpv is not installed, the app SHALL report that
 mpv is required and stop the proxy. Playing downloaded files keeps the Android
 chooser. This narrows the earlier chooser sentence for streams only.
 
+**Amendment 2026-11-03 (proxy backpressure).** The loopback proxy SHALL write
+response bodies with `addStream` (backpressure), never a synchronous multi-MB
+`add`. A synchronous `add` of a segment could block the proxy isolate while the
+external player drained its socket; the isolate's timers (including the
+upstream timeout) then stopped firing and playback stalled at the ~19-second
+buffer boundary. The WebView transport SHALL drain media before any site/image
+navigation and release its site turn in `finally`, per the 8.2 amendment.
+
 #### 8.5 Storage Subsystem
 
 **Directories**
@@ -934,6 +963,13 @@ Push routes: Anime Detail, Player, Session Detail, Onboarding, Challenge, Manual
 | **Onboarding**   | 3-step explainer + disclaimer                                                | —                                  |
 | **Challenge**    | Full-screen WebView + explanatory header                                     | —                                  |
 
+**Amendment 2026-11-03 (approved fix round).** The Downloads screen SHALL
+show an aggregate progress header and queue actions (Pause all, Resume all,
+Retry failed). The local series page SHALL offer the same scoped actions, plus
+per-episode pause/resume/retry/cancel, a progress bar, and the raw failure
+message. Queue actions SHALL never remove completed files without the existing
+confirmation.
+
 #### 9.3 Branding
 
 - **Launcher icon:** `flutter_launcher_icons` from `colored_logo.svg` → PNG densities (mdpi–xxxhdpi), plus adaptive icon (foreground + background).
@@ -1039,6 +1075,12 @@ on 4xx (except 403/429): no retry
 on 429: honor Retry-After
 on 403: trigger clearance, single retry
 ```
+
+**Amendment 2026-11-03 (approved fix round).** Task-level auto-retry: after a
+transient network failure, re-queue up to 3 times at 10/20/40 s. Manual resume
+or retry resets the budget. Non-transient classes (challenge, parse, extraction,
+storage, requested audio unavailable) stay failed for the user; retrying them
+silently burns time and hides the real cause.
 
 #### 11.3 Circuit Breakers
 

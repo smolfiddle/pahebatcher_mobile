@@ -21,20 +21,22 @@ class TaskRegistry {
   TaskRegistry({required Directory root})
     : _file = File(p.join(root.path, 'tasks.json'));
 
-  static const int schemaVersion = 1;
+  /// v2 adds the persisted queue-pause flag (2026-11-03 downloads UX).
+  static const int schemaVersion = 2;
 
   final File _file;
 
   Future<void>? _activeSave;
-  List<DownloadTask>? _pendingSnapshot;
+  _PendingRegistry? _pendingSnapshot;
   final List<Completer<void>> _pendingWaiters = [];
 
   /// Test seam: awaited after the temp file is written and before the rename
   /// (handoff appendix A.6).
   Future<void> Function()? debugBeforeRename;
 
-  Future<List<DownloadTask>> load() async {
-    if (!await _file.exists()) return [];
+  /// Full registry state: the task rows plus the queue-wide pause flag.
+  Future<TaskRegistryState> loadState() async {
+    if (!await _file.exists()) return const TaskRegistryState();
     try {
       final raw = jsonDecode(await _file.readAsString());
       final rows = switch (raw) {
@@ -43,20 +45,24 @@ class TaskRegistry {
           map['tasks'] as List,
         _ => null,
       };
-      if (rows == null) return [];
+      if (rows == null) return const TaskRegistryState();
       final tasks = <DownloadTask>[];
       for (final row in rows) {
         if (row is! Map) continue;
         final task = DownloadTask.tryParse(row.cast<String, dynamic>());
         if (task != null) tasks.add(task);
       }
-      return tasks;
+      final queuePaused =
+          raw is Map<String, dynamic> && raw['queuePaused'] == true;
+      return TaskRegistryState(tasks: tasks, queuePaused: queuePaused);
     } catch (_) {
       // Corrupt file: back up before next save erases it (audit finding).
       await _backupCorrupt();
-      return [];
+      return const TaskRegistryState();
     }
   }
+
+  Future<List<DownloadTask>> load() async => (await loadState()).tasks;
 
   Future<void> _backupCorrupt() async {
     try {
@@ -71,8 +77,11 @@ class TaskRegistry {
 
   /// Enqueues [tasks] for durable persistence and completes when the write
   /// covering this snapshot (or a newer one) has been renamed into place.
-  Future<void> save(List<DownloadTask> tasks) {
-    _pendingSnapshot = List<DownloadTask>.of(tasks);
+  Future<void> save(List<DownloadTask> tasks, {bool queuePaused = false}) {
+    _pendingSnapshot = _PendingRegistry(
+      tasks: List<DownloadTask>.of(tasks),
+      queuePaused: queuePaused,
+    );
     final waiter = Completer<void>();
     _pendingWaiters.add(waiter);
     _activeSave ??= _drain();
@@ -87,7 +96,7 @@ class TaskRegistry {
         final waiters = List<Completer<void>>.of(_pendingWaiters);
         _pendingWaiters.clear();
         try {
-          await _write(snapshot);
+          await _write(snapshot.tasks, snapshot.queuePaused);
           for (final waiter in waiters) {
             if (!waiter.isCompleted) waiter.complete();
           }
@@ -102,9 +111,10 @@ class TaskRegistry {
     }
   }
 
-  Future<void> _write(List<DownloadTask> tasks) async {
+  Future<void> _write(List<DownloadTask> tasks, bool queuePaused) async {
     final payload = jsonEncode({
       'schemaVersion': schemaVersion,
+      'queuePaused': queuePaused,
       'tasks': tasks.map((task) => task.toJson()).toList(),
     });
     await atomicWrite(_file, payload, beforeRename: debugBeforeRename);
@@ -116,4 +126,20 @@ class TaskRegistry {
       await _activeSave;
     }
   }
+}
+
+/// Persisted registry snapshot. [queuePaused] is user intent, not a task
+/// state: it survives a restart so a paused queue does not silently resume.
+class TaskRegistryState {
+  const TaskRegistryState({this.tasks = const [], this.queuePaused = false});
+
+  final List<DownloadTask> tasks;
+  final bool queuePaused;
+}
+
+class _PendingRegistry {
+  const _PendingRegistry({required this.tasks, required this.queuePaused});
+
+  final List<DownloadTask> tasks;
+  final bool queuePaused;
 }

@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/models/stream_info.dart';
 
@@ -35,6 +35,12 @@ class HlsProxyServer {
 
   static final RegExp _uriAttribute = RegExp(r'''URI="([^"]+)"''');
   static final Random _random = Random.secure();
+
+  /// A single upstream request may not hold a segment slot forever. Native
+  /// media fetches have their own timeout, but the proxy is the last line of
+  /// defence: return 502 so the player can retry instead of buffering
+  /// indefinitely.
+  static const Duration _upstreamTimeout = Duration(seconds: 20);
 
   final HlsFetch _fetch;
   final Duration idleTimeout;
@@ -139,6 +145,10 @@ class HlsProxyServer {
   Future<void> _handle(HttpRequest request) async {
     _lastRequestAt = DateTime.now();
     final response = request.response;
+    final name = request.uri.pathSegments.isEmpty
+        ? '?'
+        : request.uri.pathSegments.last;
+    debugPrint('HLS proxy request $name');
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     try {
       if (request.method != 'GET' && request.method != 'HEAD') {
@@ -165,26 +175,35 @@ class HlsProxyServer {
             'vnd.apple.mpegurl',
           )
           ..headers.contentLength = body.length;
-        if (request.method == 'GET') response.add(body);
+        if (request.method == 'GET') {
+          await response.addStream(Stream.value(body));
+        }
         await response.close();
+        debugPrint('HLS proxy playlist $name ${body.length} bytes');
         return;
       }
 
-      final bytes = await _fetch(route.upstream, _headers, _cancel!);
-      _writeBytes(request, response, bytes, route.contentType);
+      final bytes = await _fetch(
+        route.upstream,
+        _headers,
+        _cancel!,
+      ).timeout(_upstreamTimeout);
+      await _writeBytes(request, response, bytes, route.contentType);
       await response.close();
-    } catch (_) {
+      debugPrint('HLS proxy segment $name ${bytes.length} bytes');
+    } catch (error) {
+      debugPrint('HLS proxy failed $name: $error');
       response.statusCode = HttpStatus.badGateway;
       await response.close();
     }
   }
 
-  void _writeBytes(
+  Future<void> _writeBytes(
     HttpRequest request,
     HttpResponse response,
     Uint8List bytes,
     ContentType contentType,
-  ) {
+  ) async {
     response.headers
       ..contentType = contentType
       ..set(HttpHeaders.acceptRangesHeader, 'bytes');
@@ -200,13 +219,18 @@ class HlsProxyServer {
           HttpHeaders.contentRangeHeader,
           'bytes ${range.start}-${range.end}/${bytes.length}',
         );
-      response.add(slice);
+      await response.addStream(Stream.value(slice));
       return;
     }
     response
       ..statusCode = HttpStatus.ok
       ..headers.contentLength = bytes.length;
-    if (request.method == 'GET') response.add(bytes);
+    if (request.method == 'GET') {
+      // addStream applies backpressure; a synchronous add() of a multi-MB
+      // segment could block the whole proxy isolate while the player drained
+      // its socket (another route to the "stalls at 20 s" symptom).
+      await response.addStream(Stream.value(bytes));
+    }
   }
 
   ({int start, int end})? _parseRange(String? header, List<int> bytes) {
@@ -231,7 +255,11 @@ class HlsProxyServer {
   }
 
   Future<List<int>> _loadPlaylist(Uri upstream, CancelToken cancel) async {
-    final bytes = await _fetch(upstream, _headers, cancel);
+    final bytes = await _fetch(
+      upstream,
+      _headers,
+      cancel,
+    ).timeout(_upstreamTimeout);
     final text = utf8.decode(bytes, allowMalformed: true);
     if (!text.contains('#EXTM3U')) {
       throw const FormatException('Not an HLS playlist');

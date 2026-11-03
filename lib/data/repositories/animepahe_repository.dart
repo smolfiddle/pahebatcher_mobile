@@ -239,7 +239,9 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
         '${release.number}:${release.audio.name}:${release.edition ?? ''}',
     };
     for (final release in extra.releases) {
-      if (seen.add('${release.number}:${release.audio.name}:${release.edition ?? ''}')) {
+      if (seen.add(
+        '${release.number}:${release.audio.name}:${release.edition ?? ''}',
+      )) {
         releases.add(release);
       }
     }
@@ -334,9 +336,16 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
     String? fansub = release.fansub;
 
     if (entries.isNotEmpty) {
-      var candidates = entries.where((e) => e.isDub == targetDub).toList();
+      final candidates = entries.where((e) => e.isDub == targetDub).toList();
       if (candidates.isEmpty) {
-        candidates = entries;
+        // The play page is the authority on what this episode actually
+        // offers. Substituting the other audio here used to label a DUB file
+        // as SUB (and vice versa); fail honestly instead so the user can pick
+        // a variant the episode really has.
+        throw AudioUnavailableException(
+          'Requested ${release.audio.label.toUpperCase()} audio is not '
+          'available for this episode',
+        );
       }
       candidates.sort((a, b) => b.height.compareTo(a.height));
       final chosen = candidates.firstWhere(

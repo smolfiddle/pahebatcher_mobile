@@ -40,9 +40,10 @@ Flutter Android port of the [`pahebatcher`](https://github.com/smolfiddle/paheba
 - **Batch download** — queue single episodes, ranges, or entire seasons
 - **Crash-resilient resume** — atomic segment writes; interrupted downloads resume from the exact segment
 - **Concurrent prefetch** — stream URL resolution runs ahead of downloads for higher throughput
-- **SUB/DUB selection** — per-episode audio variant choice
+- **SUB/DUB selection** — series availability is read from the play page, so a batch defaults to SUB when SUB exists even if the release feed lists only DUB
 - **Smart dedupe** — one task per episode + audio; completed episodes are never re-downloaded
 - **Playlist fingerprint** — resume never mixes segments from different playlists
+- **Task auto-retry** — transient network failures re-queue up to 3 times (10/20/40 s); manual retry resets the budget
 
 ### Downloads Management
 - **Series grouping** — downloads organized by anime with poster, summary, and status
@@ -50,11 +51,13 @@ Flutter Android port of the [`pahebatcher`](https://github.com/smolfiddle/paheba
 - **Series delete** — remove all downloads for a series with one tap and confirmation
 - **Deleted-file detector** — tasks whose files were deleted externally are marked automatically
 - **Pause / Resume / Retry / Cancel** — full control over every task
+- **Queue controls** — Pause all / Resume all / Retry failed at the Downloads tab and per series; a queue-wide pause survives restart
+- **Progress header** — aggregate segments, active/paused/failed counts, and per-series progress
 
 ### Streaming
 - **External player** — mpv for HLS streams, Android chooser for downloaded files
-- **Loopback HLS proxy** — tokenized local proxy so the player never needs AnimePahe cookies
-- **Background streaming** — `mediaPlayback` foreground service keeps the proxy alive
+- **Backpressured HLS proxy** — segment writes yield to the event loop, so a slow player socket cannot freeze the proxy and stall playback at the buffer boundary
+- **Background streaming** — `mediaPlayback` foreground service keeps the process alive while the external player is foreground
 
 ### Watchlist
 - **Manual bookmark** — long-press a search result or tap the bookmark on the detail screen
@@ -126,14 +129,16 @@ aggregate progress.
 
 ### 3. Manage Downloads
 
-The **Downloads** tab shows series grouped by anime. Tap any series to open
-its episode list. Use the trash icon to delete a series and all its files.
+The **Downloads** tab shows an aggregate progress header and series grouped
+by anime. The three-dot menu holds **Pause all**, **Resume all**, and **Retry
+failed**; the trash icon deletes a series and all its files. Tap any series to
+open its local episode list and the same scoped queue actions.
 
 Each episode tile has:
 - **Pause** — pause an active download
-- **Resume** — resume a paused or failed download
+- **Resume** — resume a paused download
 - **Retry** — retry a failed download
-- **Cancel** — cancel an in-progress download
+- **Cancel** — remove the queued/partial task (partial segments are discarded)
 - **Delete** — remove a completed download and its file
 
 ### 4. Stream
@@ -259,7 +264,10 @@ dart format .
   cumulative limit. Downloads resume when the app is foregrounded.
 - **T-10 soak** was waived. Foreground-service survival across 30 minutes of
   backgrounding was not recorded as a soak test.
-- **Dual-audio pages** are unverified on device for most series.
+- **Dual-audio pages** are verified on the TECNO KL6 for the 2026-11-03 test series (play page exposed both jpn and eng); the rest of the catalog is not exhaustively verified.
+- **Streaming** was verified to a 66-second playhead on the TECNO KL6; a full-episode or screen-off soak was not recorded. The TECNO freezer can park the app process while mpv is foreground; the proxy backpressure fix is what kept segments flowing in the device test.
+- **Some episodes still fail** with `Cloudflare clearance required` or `Could not unpack Kwik page`. Retry failed re-queues them, and transient Kwik failures auto-retry up to three times; a clearance failure still needs the normal in-app clearance flow.
+- **Duplicate posters** left by builds before 1.1.1 (`poster (n).jpg`) are cleaned on the next poster publish for that series; new publishes keep one poster.
 - **Export to MediaStore** is redundant (files are in `Download/PaheBatcher/`).
   Not implemented.
 - **Watchlist reconciliation** is descoped (2026-10-31): no automatic

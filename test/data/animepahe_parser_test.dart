@@ -161,7 +161,8 @@ void main() {
     test('parses the live payload shape without an anime block', () {
       // Captured 2026-10-31: m=release returns no top-level `anime` object
       // (P6.5 ARCH-02). Releases must still parse; the anime falls back.
-      final json = jsonDecode('''
+      final json =
+          jsonDecode('''
 {
   "current_page": 1,
   "last_page": 3,
@@ -184,7 +185,8 @@ void main() {
     }
   ]
 }
-''') as Map<String, dynamic>;
+''')
+              as Map<String, dynamic>;
       final fallback = Anime(
         sessionId: 'live-session',
         title: 'Anime live-session',
@@ -242,6 +244,26 @@ void main() {
 
     test('returns empty when menu missing', () {
       expect(parser.parseResolutionButtons('<html></html>'), isEmpty);
+    });
+
+    test('sub stays sub when fansub/URL contain "eng"', () {
+      // Live 2026-11-03 defect: scanning the whole attribute dump for "eng"
+      // mislabeled SUB buttons whose fansub name or Kwik slug contained it.
+      const html = '''
+<div id="resolutionMenu">
+  <button data-src="https://kwik.cx/e/eng123" data-resolution="1080"
+          data-fansub="English Team" data-audio="jpn">1080p \u00b7 Sub</button>
+  <button data-src="https://kwik.cx/e/abc456" data-resolution="1080"
+          data-fansub="English Team">1080p \u00b7 Sub</button>
+  <button data-src="https://kwik.cx/e/dub789" data-resolution="1080"
+          data-fansub="Yameii" data-audio="eng">1080p \u00b7 Dub</button>
+</div>
+''';
+      final entries = parser.parseResolutionButtons(html);
+      expect(entries, hasLength(3));
+      expect(entries[0].isDub, isFalse);
+      expect(entries[1].isDub, isFalse);
+      expect(entries[2].isDub, isTrue);
     });
   });
 }

@@ -34,25 +34,103 @@ class DownloadSeriesScreen extends ConsumerWidget {
       });
 
     return Scaffold(
-      appBar: AppBar(title: Text(live.title, maxLines: 1)),
+      appBar: AppBar(
+        title: Text(live.title, maxLines: 1),
+        actions: [
+          if (live.activeCount > 0 ||
+              live.pausedCount > 0 ||
+              live.failedCount > 0)
+            PopupMenuButton<_SeriesAction>(
+              key: const ValueKey('series-queue-menu'),
+              tooltip: 'Series actions',
+              onSelected: (action) async {
+                final repository = await ref.read(
+                  downloadRepositoryProvider.future,
+                );
+                final ids = episodes.map((task) => task.taskId).toList();
+                final message = switch (action) {
+                  _SeriesAction.pauseAll => 'Series downloads paused',
+                  _SeriesAction.resumeAll => 'Series downloads resumed',
+                  _SeriesAction.retryFailed => 'Failed episodes re-queued',
+                };
+                switch (action) {
+                  case _SeriesAction.pauseAll:
+                    await repository.pauseMany(ids);
+                  case _SeriesAction.resumeAll:
+                    await repository.resumeMany(ids);
+                  case _SeriesAction.retryFailed:
+                    await repository.retryMany(ids);
+                }
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(message)));
+                }
+              },
+              itemBuilder: (context) => [
+                if (live.activeCount > 0)
+                  const PopupMenuItem(
+                    value: _SeriesAction.pauseAll,
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.pause),
+                      title: Text('Pause all'),
+                    ),
+                  ),
+                if (live.pausedCount > 0)
+                  const PopupMenuItem(
+                    value: _SeriesAction.resumeAll,
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.play_arrow),
+                      title: Text('Resume all'),
+                    ),
+                  ),
+                if (live.failedCount > 0)
+                  const PopupMenuItem(
+                    value: _SeriesAction.retryFailed,
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.refresh),
+                      title: Text('Retry failed'),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
       body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
           _Header(group: live),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Text(
-              '${episodes.length} episodes',
-              style: theme.textTheme.titleSmall,
+            child: Row(
+              children: [
+                Text(
+                  '${episodes.length} '
+                  '${episodes.length == 1 ? 'episode' : 'episodes'}',
+                  style: theme.textTheme.titleSmall,
+                ),
+                const Spacer(),
+                if (live.failedCount > 0)
+                  Text(
+                    '${live.failedCount} failed',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+              ],
             ),
           ),
-          for (final task in episodes)
-            _EpisodeTile(task: task),
+          for (final task in episodes) _EpisodeTile(task: task),
         ],
       ),
     );
   }
 }
+
+enum _SeriesAction { pauseAll, resumeAll, retryFailed }
 
 class _Header extends StatelessWidget {
   const _Header({required this.group});
@@ -62,6 +140,7 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final progress = group.progress;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Row(
@@ -91,17 +170,31 @@ class _Header extends StatelessWidget {
                   [
                     if (group.completedCount > 0)
                       '${group.completedCount} done',
-                    if (group.activeCount > 0)
-                      '${group.activeCount} active',
-                    if (group.pausedCount > 0)
-                      '${group.pausedCount} paused',
-                    if (group.failedCount > 0)
-                      '${group.failedCount} failed',
-                  ].join(' \u00b7 '),
+                    if (group.activeCount > 0) '${group.activeCount} active',
+                    if (group.pausedCount > 0) '${group.pausedCount} paused',
+                    if (group.failedCount > 0) '${group.failedCount} failed',
+                  ].join(' · '),
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
+                if (progress != null) ...[
+                  const SizedBox(height: 10),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 5,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${group.completedSegments}/${group.totalSegments} segments',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -122,13 +215,11 @@ class _EpisodeTile extends ConsumerWidget {
     final progress = task.totalSegments > 0
         ? task.completedSegments / task.totalSegments
         : null;
-    final subtitle = [
-      taskStateLabel(task.state),
+    final detailLine = [
       task.qualityLabel,
       if (task.totalSegments > 0)
         '${task.completedSegments}/${task.totalSegments} segments',
-      if (task.lastError != null) task.lastError!,
-    ].join(' \u00b7 ');
+    ].join(' · ');
     final playablePath = task.state == TaskState.completed
         ? task.outputPath?.toString()
         : null;
@@ -140,66 +231,139 @@ class _EpisodeTile extends ConsumerWidget {
           : () => playDownloadedFile(context, ref, playablePath),
       leading: CircleAvatar(
         radius: 18,
-        backgroundColor: theme.colorScheme.primaryContainer,
+        backgroundColor: task.state == TaskState.failed
+            ? theme.colorScheme.errorContainer
+            : theme.colorScheme.primaryContainer,
         child: Text(
           '${task.episodeNumber}',
           style: theme.textTheme.labelMedium?.copyWith(
-            color: theme.colorScheme.onPrimaryContainer,
+            color: task.state == TaskState.failed
+                ? theme.colorScheme.onErrorContainer
+                : theme.colorScheme.onPrimaryContainer,
           ),
         ),
       ),
       title: Text(
-        'E${task.episodeNumber.toString().padLeft(3, '0')} \u00b7 '
+        'E${task.episodeNumber.toString().padLeft(3, '0')} · '
         '${task.audio.name.toUpperCase()}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(height: 4),
-          if (progress != null && !task.isTerminal) ...[
-            LinearProgressIndicator(value: progress),
-            const SizedBox(height: 4),
+          const SizedBox(height: 3),
+          Text(
+            '${taskStateLabel(task.state)} · $detailLine',
+            style: theme.textTheme.bodySmall,
+          ),
+          if (progress != null &&
+              task.state != TaskState.completed &&
+              task.state != TaskState.failed) ...[
+            const SizedBox(height: 5),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(value: progress, minHeight: 5),
+            ),
           ],
-          Text(subtitle, style: theme.textTheme.bodySmall),
+          if (task.lastError != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              task.lastError!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ],
         ],
       ),
-      isThreeLine: progress != null && !task.isTerminal,
+      isThreeLine: task.lastError != null || progress != null,
       trailing: _actions(context, ref),
     );
   }
 
   Widget? _actions(BuildContext context, WidgetRef ref) {
-    if (task.state == TaskState.paused) {
-      return IconButton(
+    final primary = switch (task.state) {
+      TaskState.paused => IconButton(
         tooltip: 'Resume',
         icon: const Icon(Icons.play_arrow),
         onPressed: () => _withRepository(ref, (r) => r.resume(task.taskId)),
-      );
-    }
-    if (task.state == TaskState.failed) {
-      return IconButton(
+      ),
+      TaskState.failed => IconButton(
         tooltip: 'Retry',
         icon: const Icon(Icons.refresh),
         onPressed: () => _withRepository(ref, (r) => r.resume(task.taskId)),
-      );
-    }
-    if (task.isResumable && task.state != TaskState.paused) {
-      return IconButton(
+      ),
+      TaskState.completed => IconButton(
+        tooltip: 'Delete file',
+        icon: const Icon(Icons.delete_outline),
+        onPressed: () => _delete(context, ref),
+      ),
+      TaskState.cancelled => null,
+      _ when task.isResumable => IconButton(
         tooltip: 'Pause',
         icon: const Icon(Icons.pause),
         onPressed: () => _withRepository(ref, (r) => r.pause(task.taskId)),
-      );
+      ),
+      _ => null,
+    };
+    final canCancel =
+        task.state == TaskState.failed ||
+        task.state == TaskState.paused ||
+        task.isRunnable;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ?primary,
+        if (canCancel)
+          PopupMenuButton<String>(
+            key: ValueKey('episode-menu-${task.taskId}'),
+            tooltip: 'Episode actions',
+            onSelected: (value) {
+              if (value == 'cancel') _cancel(context, ref);
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'cancel',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.close),
+                  title: Text('Cancel download'),
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Future<void> _cancel(BuildContext context, WidgetRef ref) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Cancel E${task.episodeNumber}?'),
+        content: const Text(
+          'The queued or partial download is removed. Completed files are '
+          'not affected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Cancel download'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _withRepository(ref, (r) => r.cancel(task.taskId));
     }
-    if (task.state == TaskState.completed) {
-      return IconButton(
-        tooltip: 'Delete',
-        icon: const Icon(Icons.delete_outline),
-        onPressed: () => _delete(context, ref),
-      );
-    }
-    return null;
   }
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {

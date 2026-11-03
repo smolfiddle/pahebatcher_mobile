@@ -59,9 +59,7 @@ class PaheHttpClient {
 
   bool _isKwikHost(String host) => kwikHostPattern.hasMatch(host);
 
-  Future<Map<String, String>> _headers({
-    required bool attachClearance,
-  }) async {
+  Future<Map<String, String>> _headers({required bool attachClearance}) async {
     if (!attachClearance) {
       return {'User-Agent': kDefaultUserAgent};
     }
@@ -118,11 +116,7 @@ class PaheHttpClient {
       options.headers?.forEach((key, value) {
         if (value != null) headers[key] = '$value';
       });
-      return transport.getText(
-        uri,
-        headers: headers,
-        cancelToken: cancelToken,
-      );
+      return transport.getText(uri, headers: headers, cancelToken: cancelToken);
     }
     return _dio.get<String>(
       uri.toString(),
@@ -157,6 +151,8 @@ class PaheHttpClient {
     return decoded;
   }
 
+  /// Raw bytes for CDN payloads (HLS playlists, segments, decryption keys).
+  ///
   /// Raw bytes for CDN payloads (HLS segments, decryption keys). The site
   /// transport handles them because media CDNs reject Dart's TLS fingerprint
   /// (the browser engine passes); without a transport this uses Dio.
@@ -269,8 +265,8 @@ class PaheHttpClient {
         // Cap Retry-After at the policy maximum (P6.5 ARCH-03): an uncapped
         // server value once stalled a single-attempt media request for the
         // server's full delay while it held a transport slot.
-        final requested = _retryAfter(error) ??
-            retry.delayForAttempt(attempt, _random);
+        final requested =
+            _retryAfter(error) ?? retry.delayForAttempt(attempt, _random);
         await _sleep(requested > retry.maxDelay ? retry.maxDelay : requested);
         if (cancelToken?.isCancelled ?? false) {
           throw DioException(

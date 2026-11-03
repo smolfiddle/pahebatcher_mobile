@@ -119,9 +119,12 @@ class CountingRegistry extends TaskRegistry {
   int saves = 0;
 
   @override
-  Future<void> save(List<DownloadTask> tasks) async {
+  Future<void> save(
+    List<DownloadTask> tasks, {
+    bool queuePaused = false,
+  }) async {
     saves++;
-    await super.save(tasks);
+    await super.save(tasks, queuePaused: queuePaused);
   }
 }
 
@@ -223,6 +226,7 @@ void main() {
     PublishFile? publish,
     Future<Uint8List?> Function(String url)? posterBytes,
     TaskRegistry? registry,
+    Future<void> Function(Duration)? sleepOverride,
   }) {
     return DefaultDownloadRepository(
       animePahe: FakeAnimePahe(m3u8Url),
@@ -241,7 +245,7 @@ void main() {
       remux: (ts) async => ts,
       publish: publish,
       posterBytes: posterBytes,
-      sleep: (_) async {},
+      sleep: sleepOverride ?? (_) async {},
     );
   }
 
@@ -424,6 +428,153 @@ void main() {
       ...List<int>.generate(64, (i) => (i + 1) % 251),
     ];
     expect(content, expected);
+    await repo.dispose();
+  });
+
+  test(
+    'auto-retry: failing task re-queues 3 times then stays failed; resume resets the counter',
+    () async {
+      // Every HTTP attempt fails, so each admitted run always reaches failed.
+      final client = await clientFor(2, failSegment: 1);
+      // The repo's sleep seam records every delay: segment retries (~1-8s,
+      // jittered) and task-level auto-retries (exactly 10/20/40s). Asserting
+      // only the auto-retry waits keeps the filter deterministic.
+      final delays = <Duration>[];
+      final repo = buildRepo(
+        client,
+        m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+        sleepOverride: (d) async => delays.add(d),
+      );
+
+      final task = (await repo.enqueue(anime(), release())).task;
+      final streamed = repo.watchTask(task.taskId).asBroadcastStream();
+      List<Duration> autoRetryWaits() =>
+          delays.where((d) => d.inSeconds >= 10).toList();
+
+      // Cycle 1: 1 initial run + 3 automatic re-queues, then permanent failed.
+      final firstTerminal = await streamed
+          .firstWhere((t) => t.state == TaskState.failed && t.autoRetries == 3)
+          .timeout(const Duration(seconds: 30));
+      expect(firstTerminal.lastError, isNotNull);
+      expect(autoRetryWaits(), const [
+        Duration(seconds: 10),
+        Duration(seconds: 20),
+        Duration(seconds: 40),
+      ]);
+
+      // Manual retry resets the counter and starts a fresh 3-retry cycle.
+      await repo.resume(task.taskId);
+      final secondTerminal = await streamed
+          .firstWhere((t) => t.state == TaskState.failed && t.autoRetries == 3)
+          .timeout(const Duration(seconds: 30));
+      expect(secondTerminal.autoRetries, 3);
+      expect(autoRetryWaits(), const [
+        Duration(seconds: 10),
+        Duration(seconds: 20),
+        Duration(seconds: 40),
+        Duration(seconds: 10),
+        Duration(seconds: 20),
+        Duration(seconds: 40),
+      ]);
+      await repo.dispose();
+    },
+  );
+
+  test(
+    'pauseAll holds new work; resumeAll releases every paused task',
+    () async {
+      final hold = Completer<void>();
+      final client = await clientFor(2, holdSegments: hold);
+      final repo = buildRepo(
+        client,
+        m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      );
+
+      await repo.enqueue(anime(), release());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await repo.pauseAll();
+      expect(repo.tasks.single.state, TaskState.paused);
+
+      // A new download while the queue is held must be created paused, not
+      // admitted behind the user's back.
+      final second = (await repo.enqueue(anime(), release(number: 2))).task;
+      expect(second.state, TaskState.paused);
+
+      hold.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(
+        repo.tasks.every((task) => task.state == TaskState.paused),
+        isTrue,
+      );
+
+      await repo.resumeAll();
+      final completed = await repo
+          .watchTasks()
+          .firstWhere(
+            (tasks) =>
+                tasks
+                    .where((task) => task.state == TaskState.completed)
+                    .length ==
+                2,
+          )
+          .timeout(const Duration(seconds: 10));
+      expect(completed, hasLength(2));
+      await repo.dispose();
+    },
+  );
+
+  test('queue pause survives a repository restart', () async {
+    final hold = Completer<void>();
+    final client = await clientFor(2, holdSegments: hold);
+    final first = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+    await first.enqueue(anime(), release());
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await first.pauseAll();
+    await first.dispose();
+
+    final second = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+    await second.restore();
+
+    expect(second.tasks.single.state, TaskState.paused);
+    hold.complete();
+    await second.dispose();
+  });
+
+  test('retryFailed re-queues failed tasks with one action', () async {
+    final client = await clientFor(2, failSegment: 1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      autoRetry: false,
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((update) => update.state == TaskState.failed)
+        .timeout(const Duration(seconds: 10));
+
+    var leftFailed = false;
+    final failedAgain = Completer<void>();
+    final subscription = repo.watchTask(task.taskId).listen((update) {
+      if (update.state != TaskState.failed) leftFailed = true;
+      if (leftFailed &&
+          update.state == TaskState.failed &&
+          !failedAgain.isCompleted) {
+        failedAgain.complete();
+      }
+    });
+
+    await repo.retryFailed();
+    await failedAgain.future.timeout(const Duration(seconds: 10));
+    await subscription.cancel();
+    expect(repo.tasks.single.state, TaskState.failed);
     await repo.dispose();
   });
 
@@ -613,10 +764,7 @@ void main() {
     }
 
     expect(repo.tasks, hasLength(4));
-    expect(
-      repo.tasks.every((t) => t.state == TaskState.completed),
-      isTrue,
-    );
+    expect(repo.tasks.every((t) => t.state == TaskState.completed), isTrue);
     await repo.dispose();
   });
 
@@ -675,6 +823,33 @@ void main() {
 
     expect(done.state, TaskState.completed);
     expect(repo.tasks, hasLength(1));
+    await repo.dispose();
+  });
+
+  test('quick pause/resume fences the old run instead of failing it', () async {
+    final hold = Completer<void>();
+    final client = await clientFor(2, holdSegments: hold);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.downloading)
+        .timeout(const Duration(seconds: 10));
+
+    // No wait for the old run to unwind: resume immediately after pause.
+    await repo.pause(task.taskId);
+    await repo.resume(task.taskId);
+    hold.complete();
+
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.isTerminal)
+        .timeout(const Duration(seconds: 10));
+    expect(done.state, TaskState.completed);
     await repo.dispose();
   });
 
@@ -784,30 +959,32 @@ void main() {
     await repo.dispose();
   });
 
-  test('D-15: autoRetry=false yields exactly one HTTP attempt per segment',
-      () async {
-    final client = await clientFor(2, failSegment: 0);
-    final repo = buildRepo(
-      client,
-      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      autoRetry: false,
-      hlsWorkers: 1,
-    );
+  test(
+    'D-15: autoRetry=false yields exactly one HTTP attempt per segment',
+    () async {
+      final client = await clientFor(2, failSegment: 0);
+      final repo = buildRepo(
+        client,
+        m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+        autoRetry: false,
+        hlsWorkers: 1,
+      );
 
-    final task = (await repo.enqueue(anime(), release())).task;
-    await repo
-        .watchTask(task.taskId)
-        .firstWhere((t) => t.state == TaskState.failed)
-        .timeout(const Duration(seconds: 10));
+      final task = (await repo.enqueue(anime(), release())).task;
+      await repo
+          .watchTask(task.taskId)
+          .firstWhere((t) => t.state == TaskState.failed)
+          .timeout(const Duration(seconds: 10));
 
-    final segmentRequests = lastAdapter.requested
-        .where((uri) => uri.path.contains('seg0'))
-        .length;
-    // With autoRetry=false, only the HTTP layer's single attempt fires.
-    // PaheHttpClient has retry.attempts=2 in tests, so allow 2.
-    expect(segmentRequests, lessThanOrEqualTo(2));
-    await repo.dispose();
-  });
+      final segmentRequests = lastAdapter.requested
+          .where((uri) => uri.path.contains('seg0'))
+          .length;
+      // With autoRetry=false, only the HTTP layer's single attempt fires.
+      // PaheHttpClient has retry.attempts=2 in tests, so allow 2.
+      expect(segmentRequests, lessThanOrEqualTo(2));
+      await repo.dispose();
+    },
+  );
 
   test('P6.5 ARCH-01: dispose keeps segment stores on disk', () async {
     final hold = Completer<void>();
@@ -837,32 +1014,35 @@ void main() {
     expect(await storeDir.exists(), isTrue);
   });
 
-  test('P6.5 ARCH-10: resume during an active download keeps the run', () async {
-    final hold = Completer<void>();
-    final client = await clientFor(2, holdSegments: hold);
-    final repo = buildRepo(
-      client,
-      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-    );
+  test(
+    'P6.5 ARCH-10: resume during an active download keeps the run',
+    () async {
+      final hold = Completer<void>();
+      final client = await clientFor(2, holdSegments: hold);
+      final repo = buildRepo(
+        client,
+        m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      );
 
-    final task = (await repo.enqueue(anime(), release())).task;
-    await repo
-        .watchTask(task.taskId)
-        .firstWhere((t) => t.state == TaskState.downloading)
-        .timeout(const Duration(seconds: 10));
+      final task = (await repo.enqueue(anime(), release())).task;
+      await repo
+          .watchTask(task.taskId)
+          .firstWhere((t) => t.state == TaskState.downloading)
+          .timeout(const Duration(seconds: 10));
 
-    await repo.resume(task.taskId);
+      await repo.resume(task.taskId);
 
-    expect(repo.tasks.single.state, TaskState.downloading);
-    hold.complete();
-    final done = await repo
-        .watchTask(task.taskId)
-        .firstWhere((t) => t.state == TaskState.completed)
-        .timeout(const Duration(seconds: 10));
-    expect(done.state, TaskState.completed);
-    expect(repo.tasks, hasLength(1));
-    await repo.dispose();
-  });
+      expect(repo.tasks.single.state, TaskState.downloading);
+      hold.complete();
+      final done = await repo
+          .watchTask(task.taskId)
+          .firstWhere((t) => t.state == TaskState.completed)
+          .timeout(const Duration(seconds: 10));
+      expect(done.state, TaskState.completed);
+      expect(repo.tasks, hasLength(1));
+      await repo.dispose();
+    },
+  );
 
   test('P6.5 PERF-09: enqueueMany persists once for the batch', () async {
     final client = await clientFor(1);
@@ -873,13 +1053,16 @@ void main() {
       registry: registry,
     );
 
-    final outcomes = await repo.enqueueMany(
-      anime(),
-      [release(number: 1), release(number: 2), release(number: 3)],
-    );
+    final outcomes = await repo.enqueueMany(anime(), [
+      release(number: 1),
+      release(number: 2),
+      release(number: 3),
+    ]);
 
-    expect(outcomes.map((outcome) => outcome.status),
-        everyElement(EnqueueStatus.queued));
+    expect(
+      outcomes.map((outcome) => outcome.status),
+      everyElement(EnqueueStatus.queued),
+    );
     expect(registry.saves, 1);
     expect(repo.tasks, hasLength(3));
     await repo.dispose();

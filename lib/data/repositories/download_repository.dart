@@ -48,6 +48,24 @@ abstract class DownloadRepository {
 
   Future<void> resume(String taskId);
 
+  /// Pauses every non-terminal task and holds the whole queue: tasks queued
+  /// while paused are created paused, and restore keeps them paused.
+  Future<void> pauseAll();
+
+  /// Resumes every paused task (not failed ones) and releases the queue hold.
+  Future<void> resumeAll();
+
+  /// Re-queues every failed task with a fresh auto-retry budget.
+  Future<void> retryFailed();
+
+  /// Scoped variants used by the series screen. Resuming or retrying releases
+  /// the queue hold so the selected work actually starts.
+  Future<void> pauseMany(Iterable<String> taskIds);
+
+  Future<void> resumeMany(Iterable<String> taskIds);
+
+  Future<void> retryMany(Iterable<String> taskIds);
+
   Future<void> cancel(String taskId);
 
   /// Removes a task and, when it completed, its downloaded file.
@@ -189,6 +207,10 @@ class DefaultDownloadRepository implements DownloadRepository {
   final _controller = StreamController<List<DownloadTask>>.broadcast();
   bool _disposed = false;
 
+  /// Queue-wide user pause (2026-11-03 downloads UX). Persisted through
+  /// [TaskRegistry]: a paused queue must not resume itself after a restart.
+  bool _queuePaused = false;
+
   // Scheduler state: admission is coalesced through one microtask (handoff
   // section 5.3) and never starts a runner inside a state transition.
   bool _scheduling = false;
@@ -266,7 +288,11 @@ class DefaultDownloadRepository implements DownloadRepository {
     AnimeRelease release, {
     String? qualityLabel,
   }) async {
-    final outcome = await _enqueueOne(anime, release, qualityLabel: qualityLabel);
+    final outcome = await _enqueueOne(
+      anime,
+      release,
+      qualityLabel: qualityLabel,
+    );
     await _persist();
     _emit();
     schedule();
@@ -284,7 +310,9 @@ class DefaultDownloadRepository implements DownloadRepository {
     // registry writes and 100 full-list emissions.
     final outcomes = <EnqueueOutcome>[];
     for (final release in releases) {
-      outcomes.add(await _enqueueOne(anime, release, qualityLabel: qualityLabel));
+      outcomes.add(
+        await _enqueueOne(anime, release, qualityLabel: qualityLabel),
+      );
     }
     if (outcomes.isNotEmpty) {
       await _persist();
@@ -312,7 +340,7 @@ class DefaultDownloadRepository implements DownloadRepository {
       audio: release.audio,
       qualityLabel: quality,
       edition: release.edition,
-      state: TaskState.queued,
+      state: _queuePaused ? TaskState.paused : TaskState.queued,
       createdAt: _clock(),
       updatedAt: _clock(),
     );
@@ -321,7 +349,9 @@ class DefaultDownloadRepository implements DownloadRepository {
     // One task per content key (INV-S7, decision D1/D2). Cancelled tasks do
     // not own the key: re-enqueueing after a cancel creates a fresh task.
     final existing = _tasks.values
-        .where((task) => task.dedupeKey == key && task.state != TaskState.cancelled)
+        .where(
+          (task) => task.dedupeKey == key && task.state != TaskState.cancelled,
+        )
         .toList();
     if (existing.isNotEmpty) {
       final task = existing.first;
@@ -334,15 +364,18 @@ class DefaultDownloadRepository implements DownloadRepository {
           );
         case TaskState.failed:
           final reactivated = task.copyWith(
-            state: TaskState.queued,
+            state: _queuePaused ? TaskState.paused : TaskState.queued,
             clearError: true,
+            resetAutoRetries: true,
             updatedAt: _clock(),
           );
           _tasks[task.taskId] = reactivated;
-          _runtime[task.taskId] ??= _Runtime(settings: settings);
+          _runtime[task.taskId] ??= _Runtime(settings: settings)
+            ..paused = _queuePaused;
           return EnqueueOutcome(
             task: reactivated,
             status: EnqueueStatus.reactivated,
+            message: _queuePaused ? 'downloads are paused' : null,
           );
         case TaskState.queued:
         case TaskState.resolving:
@@ -363,50 +396,191 @@ class DefaultDownloadRepository implements DownloadRepository {
       updatedAt: now,
     );
     _tasks[task.taskId] = task;
-    _runtime[task.taskId] = _Runtime(settings: settings);
-    return EnqueueOutcome(task: task, status: EnqueueStatus.queued);
+    _runtime[task.taskId] = _Runtime(settings: settings)..paused = _queuePaused;
+    return EnqueueOutcome(
+      task: task,
+      status: EnqueueStatus.queued,
+      message: _queuePaused ? 'downloads are paused' : null,
+    );
   }
 
   @override
   Future<void> pause(String taskId) async {
-    final task = _tasks[taskId];
-    final runtime = _runtime[taskId];
-    if (task == null || runtime == null) return;
-    if (task.isTerminal) return;
-    runtime.paused = true;
-    runtime.cancel.cancel();
-    // Clear shared resolution so a resume cannot await a dead future (D-10).
-    runtime.resolved = null;
-    runtime.resolving = null;
-    _setState(task, TaskState.paused);
+    final changed = await _pauseTasks([taskId]);
+    if (!changed) return;
     await _persist();
+    _emit();
     schedule();
   }
 
   @override
   Future<void> resume(String taskId) async {
-    final task = _tasks[taskId];
-    if (task == null || _disposed) return;
-    if (task.state == TaskState.completed ||
-        task.state == TaskState.cancelled) {
-      return;
-    }
-    final runtime = _runtime.putIfAbsent(
-      taskId,
-      () => _Runtime(settings: _settings()),
-    );
-    // A live run owns the task; flipping its state mid-flight corrupts it.
-    // Resume must not touch ANY runnable state under an active run (P6.5
-    // ARCH-10, N21 residual: the old guard only covered `queued`, so resume
-    // on a downloading task showed "Queued" under ticking progress).
-    if (runtime.running && task.isRunnable) return;
-    runtime.paused = false;
-    runtime.cancelled = false;
-    runtime.resolved = null;
-    runtime.resolving = null;
-    _setState(task.copyWith(clearError: true), TaskState.queued);
+    if (_disposed) return;
+    final changed = _resumeTasks([taskId], allowFailed: true);
+    if (!changed && !_queuePaused) return;
+    // An explicit resume releases a queue-wide hold: the user asked for work.
+    _queuePaused = false;
     await _persist();
+    _emit();
     schedule();
+  }
+
+  @override
+  Future<void> pauseAll() async {
+    _queuePaused = true;
+    final changed = await _pauseTasks(_tasks.keys);
+    await _persist();
+    if (changed) _emit();
+    schedule();
+  }
+
+  @override
+  Future<void> resumeAll() async {
+    final ids = _tasks.values
+        .where((task) => task.state == TaskState.paused)
+        .map((task) => task.taskId);
+    final changed = _resumeTasks(ids, allowFailed: false);
+    _queuePaused = false;
+    await _persist();
+    if (changed) _emit();
+    schedule();
+  }
+
+  @override
+  Future<void> retryFailed() async {
+    final ids = _tasks.values
+        .where((task) => task.state == TaskState.failed)
+        .map((task) => task.taskId);
+    final changed = _retryTasks(ids);
+    if (!changed) return;
+    _queuePaused = false;
+    await _persist();
+    _emit();
+    schedule();
+  }
+
+  @override
+  Future<void> pauseMany(Iterable<String> taskIds) async {
+    final changed = await _pauseTasks(taskIds);
+    if (!changed) return;
+    await _persist();
+    _emit();
+    schedule();
+  }
+
+  @override
+  Future<void> resumeMany(Iterable<String> taskIds) async {
+    final changed = _resumeTasks(taskIds, allowFailed: false);
+    if (!changed) return;
+    _queuePaused = false;
+    await _persist();
+    _emit();
+    schedule();
+  }
+
+  @override
+  Future<void> retryMany(Iterable<String> taskIds) async {
+    final changed = _retryTasks(taskIds);
+    if (!changed) return;
+    _queuePaused = false;
+    await _persist();
+    _emit();
+    schedule();
+  }
+
+  /// Pauses a set of tasks with ONE persistence/emission pass. Returns whether
+  /// any task changed. A paused task keeps its runtime (paused) so resume can
+  /// reuse it; a task without one gets it on resume.
+  Future<bool> _pauseTasks(Iterable<String> taskIds) async {
+    var changed = false;
+    for (final taskId in taskIds.toSet()) {
+      final task = _tasks[taskId];
+      if (task == null || task.isTerminal) continue;
+      final runtime = _runtime[taskId];
+      if (task.state == TaskState.paused) {
+        if (runtime != null) runtime.paused = true;
+        continue;
+      }
+      if (runtime != null) {
+        runtime.paused = true;
+        runtime.cancel.cancel();
+        // Fence the in-flight run immediately: a quick pause/resume must not
+        // let the old run keep mutating state with a cancelled token (it was
+        // the source of spurious "Download cancelled" failures). The old run
+        // stays counted as active until _endRun so admission cannot overshoot.
+        runtime.generation++;
+        // Clear shared resolution so a resume cannot await a dead future (D-10).
+        runtime.resolved = null;
+        runtime.resolving = null;
+      }
+      _tasks[taskId] = task.copyWith(
+        state: TaskState.paused,
+        updatedAt: _clock(),
+      );
+      changed = true;
+    }
+    return changed;
+  }
+
+  /// Re-queues paused tasks (and failed tasks when [allowFailed]). One pass,
+  /// no persistence. A live run still owns a runnable task, so the guard from
+  /// P6.5 ARCH-10 stays.
+  bool _resumeTasks(Iterable<String> taskIds, {required bool allowFailed}) {
+    var changed = false;
+    for (final taskId in taskIds.toSet()) {
+      final task = _tasks[taskId];
+      if (task == null) continue;
+      if (task.state == TaskState.completed ||
+          task.state == TaskState.cancelled) {
+        continue;
+      }
+      final isFailed = task.state == TaskState.failed;
+      if (isFailed && !allowFailed) continue;
+      if (!isFailed && task.state != TaskState.paused) continue;
+      final runtime = _runtime.putIfAbsent(
+        taskId,
+        () => _Runtime(settings: _settings()),
+      );
+      if (runtime.running && task.isRunnable) continue;
+      runtime.paused = false;
+      runtime.cancelled = false;
+      runtime.resolved = null;
+      runtime.resolving = null;
+      // Manual resume/retry resets the auto-retry counter (fresh user intent).
+      _tasks[taskId] = task.copyWith(
+        state: TaskState.queued,
+        clearError: true,
+        resetAutoRetries: true,
+        updatedAt: _clock(),
+      );
+      changed = true;
+    }
+    return changed;
+  }
+
+  /// Re-queues failed tasks with a fresh auto-retry budget. One pass.
+  bool _retryTasks(Iterable<String> taskIds) {
+    var changed = false;
+    for (final taskId in taskIds.toSet()) {
+      final task = _tasks[taskId];
+      if (task == null || task.state != TaskState.failed) continue;
+      final runtime = _runtime.putIfAbsent(
+        taskId,
+        () => _Runtime(settings: _settings()),
+      );
+      runtime.paused = false;
+      runtime.cancelled = false;
+      runtime.resolved = null;
+      runtime.resolving = null;
+      _tasks[taskId] = task.copyWith(
+        state: TaskState.queued,
+        clearError: true,
+        resetAutoRetries: true,
+        updatedAt: _clock(),
+      );
+      changed = true;
+    }
+    return changed;
   }
 
   @override
@@ -461,7 +635,9 @@ class DefaultDownloadRepository implements DownloadRepository {
 
   @override
   Future<void> restore() async {
-    final loaded = await _registry.load();
+    final registryState = await _registry.loadState();
+    _queuePaused = registryState.queuePaused;
+    final loaded = registryState.tasks;
     if (loaded.isEmpty) return;
 
     // Consolidate duplicate legacy tasks by content key (D-13, decision D2):
@@ -480,14 +656,15 @@ class DefaultDownloadRepository implements DownloadRepository {
     final merged = canonical.values.toList();
     // Legacy rows have no sequence: order by createdAt then task ID and
     // assign sequences after the highest known one (INV-S4, INV-S15).
-    final ordered = [...merged]..sort((a, b) {
-      final sa = a.queueSequence ?? 1 << 62;
-      final sb = b.queueSequence ?? 1 << 62;
-      if (sa != sb) return sa.compareTo(sb);
-      final created = a.createdAt.compareTo(b.createdAt);
-      if (created != 0) return created;
-      return a.taskId.compareTo(b.taskId);
-    });
+    final ordered = [...merged]
+      ..sort((a, b) {
+        final sa = a.queueSequence ?? 1 << 62;
+        final sb = b.queueSequence ?? 1 << 62;
+        if (sa != sb) return sa.compareTo(sb);
+        final created = a.createdAt.compareTo(b.createdAt);
+        if (created != 0) return created;
+        return a.taskId.compareTo(b.taskId);
+      });
     var nextSeq = merged
         .map((task) => task.queueSequence ?? 0)
         .fold(0, (a, b) => a > b ? a : b);
@@ -497,10 +674,12 @@ class DefaultDownloadRepository implements DownloadRepository {
         task = task.copyWith(queueSequence: ++nextSeq);
       }
       // Mid-flight work cannot resume itself after a process death (FR-5.8).
-      // A queued task stays queued and is admitted again (INV-S2).
+      // A queued task stays queued and is admitted again (INV-S2) — unless
+      // the user paused the whole queue, in which case it must stay paused.
       if (task.state == TaskState.resolving ||
           task.state == TaskState.downloading ||
-          task.state == TaskState.assembling) {
+          task.state == TaskState.assembling ||
+          (_queuePaused && task.state == TaskState.queued)) {
         task = task.copyWith(state: TaskState.paused);
       }
       // Never trust a completed persisted state (INV-S11, D-13).
@@ -645,7 +824,7 @@ class DefaultDownloadRepository implements DownloadRepository {
   }
 
   Future<void> _admitRunnable() async {
-    if (_disposed) return;
+    if (_disposed || _queuePaused) return;
     final settings = _settings();
     final runnable =
         _tasks.values.where((task) => task.state == TaskState.queued).toList()
@@ -796,7 +975,13 @@ class DefaultDownloadRepository implements DownloadRepository {
         TaskState.downloading,
       );
 
-      await _downloadSegments(token: token, store: store, manifest: manifest, plan: plan, stream: stream);
+      await _downloadSegments(
+        token: token,
+        store: store,
+        manifest: manifest,
+        plan: plan,
+        stream: stream,
+      );
       if (!_isCurrent(token) || _isStopped(token)) return;
 
       task = _tasks[taskId];
@@ -812,6 +997,7 @@ class DefaultDownloadRepository implements DownloadRepository {
         completedSegments: manifest.totalSegments,
         failedSegments: 0,
         clearError: true,
+        resetAutoRetries: true,
         updatedAt: _clock(),
       );
       _tasks[taskId] = completed;
@@ -932,7 +1118,12 @@ class DefaultDownloadRepository implements DownloadRepository {
         if (slot >= pending.length) return;
         final index = pending[slot];
         try {
-          final bytes = await _downloadSegment(token, plan, index, stream.headers);
+          final bytes = await _downloadSegment(
+            token,
+            plan,
+            index,
+            stream.headers,
+          );
           if (!_isCurrent(token) || _isStopped(token)) return;
           final record = await store.writeSegment(index, bytes);
           if (!_isCurrent(token)) return;
@@ -970,10 +1161,7 @@ class DefaultDownloadRepository implements DownloadRepository {
       }
     }
 
-    final workers = List.generate(
-      _settings().hlsWorkers,
-      (_) => worker(),
-    );
+    final workers = List.generate(_settings().hlsWorkers, (_) => worker());
     await Future.wait(workers);
     await store.writeManifest(manifest);
     if (failure) {
@@ -1056,7 +1244,8 @@ class DefaultDownloadRepository implements DownloadRepository {
     // _setState, so the terminal state is never delayed.
     final now = _clock();
     final last = _lastProgressEmit[token.taskId];
-    if (last != null && now.difference(last) < const Duration(milliseconds: 250)) {
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 250)) {
       return;
     }
     _lastProgressEmit[token.taskId] = now;
@@ -1103,8 +1292,8 @@ class DefaultDownloadRepository implements DownloadRepository {
           p.join(
             animeDir.path,
             'E${task.episodeNumber.toString().padLeft(3, '0')} - '
-                '${task.audio.name.toUpperCase()} '
-                '[${task.episodeSessionId.substring(0, min(6, task.episodeSessionId.length))}].mp4',
+            '${task.audio.name.toUpperCase()} '
+            '[${task.episodeSessionId.substring(0, min(6, task.episodeSessionId.length))}].mp4',
           ),
         );
       }
@@ -1124,7 +1313,9 @@ class DefaultDownloadRepository implements DownloadRepository {
     await temp.rename(target.path);
     // Write ownership sidecar for collision detection (decision D7).
     try {
-      await File('${target.path}.owner').writeAsString(task.taskId, flush: true);
+      await File(
+        '${target.path}.owner',
+      ).writeAsString(task.taskId, flush: true);
     } on FileSystemException {
       // Sidecar is best-effort; collision detection degrades gracefully.
     }
@@ -1215,15 +1406,60 @@ class DefaultDownloadRepository implements DownloadRepository {
     _tasks[token.taskId] = next;
     await _persist();
     _emit();
+    _scheduleAutoRetry(token, next, error);
+  }
+
+  /// Maximum automatic re-queue after a failure before the task stays
+  /// Failed for the user (2026-11-03: season batches hit per-release
+  /// transient failures; manual retries were the only recovery). A manual
+  /// resume or re-enqueue resets the counter to 0.
+  static const _maxAutoRetries = 3;
+
+  /// Task-level auto-retry: after a TRANSIENT network or Kwik-unpack failure,
+  /// re-queue the task after a growing delay (10s, 20s, 40s). Non-transient
+  /// failures (challenge, parse, storage, requested audio unavailable) stay
+  /// failed for the user: retrying them burns time and hides the real cause. The
+  /// continuation only fires when the task is still failed under the same
+  /// run generation — a manual resume, re-enqueue, cancel or delete wins the
+  /// race by landing a different state, so nothing needs hard cancellation.
+  void _scheduleAutoRetry(
+    RunToken token,
+    DownloadTask failed,
+    AppException error,
+  ) {
+    final transient =
+        error is NetworkException ||
+        (error is ExtractionException && error is! AudioUnavailableException);
+    if (!_settings().autoRetry || !transient) return;
+    if (_queuePaused) return;
+    final attempt = failed.autoRetries;
+    if (attempt >= _maxAutoRetries) return;
+    unawaited(() async {
+      await _sleep(Duration(seconds: 10 << attempt));
+      final task = _tasks[token.taskId];
+      if (_disposed || task == null || _queuePaused) return;
+      if (task.state != TaskState.failed) return;
+      final runtime = _runtime[token.taskId];
+      if (runtime == null || runtime.paused || runtime.cancelled) return;
+      if (!_isCurrent(token)) return;
+      final requeued = task.copyWith(
+        state: TaskState.queued,
+        autoRetries: task.autoRetries + 1,
+        clearError: true,
+        updatedAt: _clock(),
+      );
+      _tasks[token.taskId] = requeued;
+      await _persist();
+      _emit();
+      schedule();
+    }());
   }
 
   /// Clears admission state for this generation and refills (D-01). A stale
   /// run never clears a newer run's admission (INV-S12).
   void _endRun(RunToken token) {
     final runtime = _runtime[token.taskId];
-    if (runtime != null && runtime.generation == token.generation) {
-      runtime.running = false;
-    }
+    runtime?.endRun(token.generation);
     _lastProgressEmit.remove(token.taskId);
     schedule();
   }
@@ -1238,7 +1474,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     _controller.add(tasks);
   }
 
-  Future<void> _persist() => _registry.save(tasks);
+  Future<void> _persist() => _registry.save(tasks, queuePaused: _queuePaused);
 
   String _newTaskId() {
     final random = _random.nextInt(1 << 32).toRadixString(16);
@@ -1264,21 +1500,28 @@ class _Runtime {
   DownloadSettings settings;
   int generation = 0;
   CancelToken cancel = CancelToken();
-  bool running = false;
   bool paused = false;
   bool cancelled = false;
   StreamInfo? resolved;
   Future<StreamInfo>? resolving;
 
+  /// Every admitted run that has not reached its [endRun] yet. A pause bumps
+  /// [generation] to fence the in-flight run immediately, but keeps counting
+  /// it as active until it actually unwinds so admission cannot overshoot
+  /// maxParallel (INV-S3).
+  final Set<int> _activeGenerations = {};
+
+  bool get running => _activeGenerations.isNotEmpty;
+
   RunToken beginRun(String taskId) {
     generation++;
     cancel = CancelToken();
-    running = true;
-    return RunToken(
-      taskId: taskId,
-      generation: generation,
-      cancel: cancel,
-    );
+    _activeGenerations.add(generation);
+    return RunToken(taskId: taskId, generation: generation, cancel: cancel);
+  }
+
+  void endRun(int runGeneration) {
+    _activeGenerations.remove(runGeneration);
   }
 }
 

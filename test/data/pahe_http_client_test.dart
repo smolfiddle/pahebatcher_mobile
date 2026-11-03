@@ -89,7 +89,6 @@ class FakeTransport implements PaheTransport {
     );
   }
 
-
   @override
   Future<Response<List<int>>> getBytes(
     Uri uri, {
@@ -105,13 +104,9 @@ class FakeTransport implements PaheTransport {
   }
 
   @override
-
   Future<Uint8List> getImageBytes(Uri uri, {CancelToken? cancelToken}) {
-
     throw UnimplementedError();
-
   }
-
 
   @override
   Future<void> dispose() async {}
@@ -223,7 +218,9 @@ void main() {
         return ResponseBody.fromString(
           '',
           429,
-          headers: {'retry-after': ['1']},
+          headers: {
+            'retry-after': ['1'],
+          },
         );
       }
       return jsonBody({'ok': true});
@@ -290,32 +287,35 @@ void main() {
     expect(adapter.requests.single.uri.host, 'cdn.example.com');
   });
 
-  test('P6.5 ARCH-03: single-attempt media request fails once with the real error', () async {
-    var attempts = 0;
-    final adapter = FakeAdapter((options) async {
-      attempts++;
-      return jsonBody({'error': 'server'}, status: 500);
-    });
-    final dio = Dio()..httpClientAdapter = adapter;
-    final client = PaheHttpClient(
-      clearance: clearance,
-      dio: dio,
-      retry: const RetryPolicy(attempts: 5, baseDelay: Duration.zero),
-      sleep: (_) async {},
-    );
+  test(
+    'P6.5 ARCH-03: single-attempt media request fails once with the real error',
+    () async {
+      var attempts = 0;
+      final adapter = FakeAdapter((options) async {
+        attempts++;
+        return jsonBody({'error': 'server'}, status: 500);
+      });
+      final dio = Dio()..httpClientAdapter = adapter;
+      final client = PaheHttpClient(
+        clearance: clearance,
+        dio: dio,
+        retry: const RetryPolicy(attempts: 5, baseDelay: Duration.zero),
+        sleep: (_) async {},
+      );
 
-    await expectLater(
-      client.getBytes(Uri.parse('https://cdn.example.com/seg0.ts')),
-      throwsA(
-        isA<NetworkException>().having(
-          (error) => error.message,
-          'message',
-          contains('500'),
+      await expectLater(
+        client.getBytes(Uri.parse('https://cdn.example.com/seg0.ts')),
+        throwsA(
+          isA<NetworkException>().having(
+            (error) => error.message,
+            'message',
+            contains('500'),
+          ),
         ),
-      ),
-    );
-    expect(attempts, 1);
-  });
+      );
+      expect(attempts, 1);
+    },
+  );
 
   test('P6.5 ARCH-03: retry-after is capped at the policy maximum', () async {
     var attempt = 0;
@@ -326,7 +326,9 @@ void main() {
         return ResponseBody.fromString(
           '',
           429,
-          headers: {'retry-after': ['3600']},
+          headers: {
+            'retry-after': ['3600'],
+          },
         );
       }
       return jsonBody({'ok': true});

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/download_repository.dart';
+import '../../domain/audio_selection.dart';
 import '../../domain/errors.dart';
 import '../../domain/hosts.dart';
 import '../../domain/models/anime.dart';
@@ -31,15 +32,12 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   final Set<String> _selected = <String>{};
   bool _selecting = false;
 
-  AnimeDetailState _state() =>
-      ref.watch(
-        animeDetailControllerProvider(
-          (
-            sessionId: widget.anime.sessionId,
-            titleHint: widget.anime.title,
-          ),
-        ),
-      );
+  AnimeDetailState _state() => ref.watch(
+    animeDetailControllerProvider((
+      sessionId: widget.anime.sessionId,
+      titleHint: widget.anime.title,
+    )),
+  );
 
   void _toggleSelection(AnimeRelease release) {
     setState(() {
@@ -59,22 +57,29 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   }
 
   Future<void> _queueSelected() async {
-    final releases = _state().visibleReleases
+    final state = _state();
+    final detail = state.detail;
+    if (detail == null) return;
+    final selectedNumbers = state.visibleReleases
         .where((release) => _selected.contains(release.sessionId))
-        .toList();
+        .map((release) => release.number)
+        .toSet();
+    if (selectedNumbers.isEmpty) return;
+    final available = state.availableAudio.toSet();
+    final configured =
+        ref.read(configControllerProvider).valueOrNull?.audio ??
+        AudioVariant.sub;
+    final audio = preferredAudio(configured, available);
+    final releases = oneReleasePerEpisode(
+      detail.releases,
+      audio,
+      available,
+    ).where((release) => selectedNumbers.contains(release.number)).toList();
     if (releases.isEmpty) return;
     final messenger = ScaffoldMessenger.of(context);
     try {
       final repository = await ref.read(downloadRepositoryProvider.future);
-      final audio =
-          ref.read(configControllerProvider).valueOrNull?.audio ??
-          AudioVariant.sub;
-      final outcomes = await repository.enqueueMany(
-        widget.anime,
-        [
-          for (final release in releases) release.copyWith(audio: audio),
-        ],
-      );
+      final outcomes = await repository.enqueueMany(widget.anime, releases);
       var queued = 0;
       var present = 0;
       var reactivated = 0;
@@ -89,8 +94,16 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
         }
       }
       _clearSelection();
+      final paused = outcomes.any(
+        (outcome) => outcome.task.state == TaskState.paused,
+      );
       messenger.showSnackBar(
-        SnackBar(content: Text(describeEnqueueOutcome(queued, present, reactivated))),
+        SnackBar(
+          content: Text(
+            '${describeEnqueueOutcome(queued, present, reactivated)}'
+            '${paused ? ' \u00b7 downloads paused' : ''}',
+          ),
+        ),
       );
     } on AppException catch (error) {
       messenger.showSnackBar(
@@ -125,9 +138,10 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   Widget build(BuildContext context) {
     final state = _state();
     final controller = ref.read(
-      animeDetailControllerProvider(
-        (sessionId: widget.anime.sessionId, titleHint: widget.anime.title),
-      ).notifier,
+      animeDetailControllerProvider((
+        sessionId: widget.anime.sessionId,
+        titleHint: widget.anime.title,
+      )).notifier,
     );
     final saved =
         ref
@@ -162,7 +176,11 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
               icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
               onPressed: _toggleWatchlist,
             ),
-            _BatchDownloadMenu(anime: widget.anime, detail: state.detail),
+            _BatchDownloadMenu(
+              anime: widget.anime,
+              detail: state.detail,
+              availableAudio: state.availableAudio.toSet(),
+            ),
           ],
         ],
       ),
@@ -483,6 +501,14 @@ class _ReleaseTile extends ConsumerWidget {
                 title: const Text('Download'),
                 onTap: () =>
                     Navigator.of(sheetContext).pop(_EpisodeAction.download),
+              )
+            else if (!task!.isTerminal)
+              ListTile(
+                key: const ValueKey('episode-pause'),
+                leading: const Icon(Icons.pause),
+                title: const Text('Pause download'),
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_EpisodeAction.pause),
               ),
           ],
         ),
@@ -503,6 +529,12 @@ class _ReleaseTile extends ConsumerWidget {
         final target = task;
         if (target != null) {
           await repository.resume(target.taskId);
+        }
+      case _EpisodeAction.pause:
+        final repository = await ref.read(downloadRepositoryProvider.future);
+        final target = task;
+        if (target != null) {
+          await repository.pause(target.taskId);
         }
       case null:
         break;
@@ -575,7 +607,7 @@ class _ReleaseTile extends ConsumerWidget {
   }
 }
 
-enum _EpisodeAction { play, stream, download, resume }
+enum _EpisodeAction { play, stream, download, resume, pause }
 
 /// Truthful batch message (defect D-18): queued / already present /
 /// reactivated counts instead of a bare task-ID total.
@@ -606,9 +638,10 @@ Future<void> _enqueueEpisode(
     } on AppException {
       // Availability is a convenience: fall back to the listed audio.
     }
-    final preferred =
+    final configured =
         ref.read(configControllerProvider).valueOrNull?.audio ??
         AudioVariant.sub;
+    final preferred = preferredAudio(configured, available);
     var audio = available.contains(preferred)
         ? preferred
         : available.contains(release.audio)
@@ -642,17 +675,17 @@ Future<void> _enqueueEpisode(
       anime,
       release.copyWith(audio: audio),
     );
+    final paused = outcome.task.state == TaskState.paused;
+    final suffix = paused ? ' · downloads paused' : '';
     final label = switch (outcome.status) {
       EnqueueStatus.queued =>
-        'Queued E${release.number} (${audio.label.toUpperCase()})',
+        'Queued E${release.number} (${audio.label.toUpperCase()})$suffix',
       EnqueueStatus.reactivated =>
-        'Retrying E${release.number} (${audio.label.toUpperCase()})',
+        'Retrying E${release.number} (${audio.label.toUpperCase()})$suffix',
       EnqueueStatus.alreadyPresent =>
         'E${release.number} ${outcome.message ?? 'already present'}',
     };
-    messenger.showSnackBar(
-      SnackBar(content: Text(label)),
-    );
+    messenger.showSnackBar(SnackBar(content: Text(label)));
   } on AppException catch (error) {
     messenger.showSnackBar(
       SnackBar(content: Text('Queue failed: ${error.message}')),
@@ -707,13 +740,13 @@ class _DownloadAction extends ConsumerWidget {
           ? current.completedSegments / current.totalSegments
           : null;
       return IconButton(
-        tooltip: 'Downloading',
+        tooltip: 'Pause download',
         icon: SizedBox(
           width: 20,
           height: 20,
           child: CircularProgressIndicator(strokeWidth: 2, value: progress),
         ),
-        onPressed: null,
+        onPressed: () => _pause(context, ref, current),
       );
     }
 
@@ -743,68 +776,66 @@ class _DownloadAction extends ConsumerWidget {
       );
     }
   }
+
+  Future<void> _pause(
+    BuildContext context,
+    WidgetRef ref,
+    DownloadTask current,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final repository = await ref.read(downloadRepositoryProvider.future);
+      await repository.pause(current.taskId);
+    } on AppException catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Pause failed: ${error.message}')),
+      );
+    }
+  }
 }
 
 enum _BatchAction { all, range }
 
 class _BatchDownloadMenu extends ConsumerWidget {
-  const _BatchDownloadMenu({required this.anime, required this.detail});
+  const _BatchDownloadMenu({
+    required this.anime,
+    required this.detail,
+    required this.availableAudio,
+  });
 
   final Anime anime;
   final AnimeDetail? detail;
+  final Set<AudioVariant> availableAudio;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final releases = detail?.releases ?? const <AnimeRelease>[];
+    final configured =
+        ref.read(configControllerProvider).valueOrNull?.audio ??
+        AudioVariant.sub;
+    final audio = preferredAudio(configured, availableAudio);
     return PopupMenuButton<_BatchAction>(
       key: const ValueKey('batch-download-menu'),
       tooltip: 'Batch download',
       onSelected: (action) {
         switch (action) {
           case _BatchAction.all:
-            final audio =
-                ref.read(configControllerProvider).valueOrNull?.audio ??
-                AudioVariant.sub;
             _loadAllThenQueue(context, ref, releases, audio);
           case _BatchAction.range:
             _showRangeDialog(context, ref, releases);
         }
       },
-      itemBuilder: (context) => const [
+      itemBuilder: (context) => [
         PopupMenuItem(
           value: _BatchAction.all,
-          child: Text('Download all (config audio)'),
+          child: Text('Download all (${audio.label.toUpperCase()})'),
         ),
-        PopupMenuItem(
+        const PopupMenuItem(
           value: _BatchAction.range,
           child: Text('Download range\u2026'),
         ),
       ],
     );
-  }
-
-  List<AnimeRelease> _onePerEpisode(
-    List<AnimeRelease> releases,
-    AudioVariant audio,
-  ) {
-    final byNumber = <int, List<AnimeRelease>>{};
-    for (final release in releases) {
-      byNumber.putIfAbsent(release.number, () => []).add(release);
-    }
-    final numbers = byNumber.keys.toList()..sort();
-    return [
-      for (final number in numbers)
-        () {
-          final candidates = byNumber[number]!;
-          final match = candidates.firstWhere(
-            (release) => release.audio == audio,
-            orElse: () => candidates.first,
-          );
-          // Only force requested audio when the release actually has it;
-          // otherwise keep the available variant (audit finding).
-          return match.audio == audio ? match.copyWith(audio: audio) : match;
-        }(),
-    ];
   }
 
   Future<void> _loadAllThenQueue(
@@ -817,26 +848,37 @@ class _BatchDownloadMenu extends ConsumerWidget {
     // that haven't been fetched yet (audit finding).
     var all = loaded;
     final controller = ref.read(
-      animeDetailControllerProvider(
-        (sessionId: anime.sessionId, titleHint: anime.title),
-      ).notifier,
+      animeDetailControllerProvider((
+        sessionId: anime.sessionId,
+        titleHint: anime.title,
+      )).notifier,
     );
     while (true) {
       final state = ref.read(
-        animeDetailControllerProvider((sessionId: anime.sessionId, titleHint: anime.title)),
+        animeDetailControllerProvider((
+          sessionId: anime.sessionId,
+          titleHint: anime.title,
+        )),
       );
       final detail = state.detail;
       if (detail == null || !detail.hasMorePages) break;
       await controller.loadMore();
       final updated = ref.read(
-        animeDetailControllerProvider((sessionId: anime.sessionId, titleHint: anime.title)),
+        animeDetailControllerProvider((
+          sessionId: anime.sessionId,
+          titleHint: anime.title,
+        )),
       );
       final newReleases = updated.detail?.releases;
       if (newReleases == null || newReleases.length == all.length) break;
       all = newReleases;
     }
     if (!context.mounted) return;
-    await _queueMany(context, ref, _onePerEpisode(all, audio));
+    await _queueMany(
+      context,
+      ref,
+      oneReleasePerEpisode(all, audio, availableAudio),
+    );
   }
 
   Future<void> _queueMany(
@@ -867,9 +909,15 @@ class _BatchDownloadMenu extends ConsumerWidget {
             reactivated++;
         }
       }
+      final paused = outcomes.any(
+        (outcome) => outcome.task.state == TaskState.paused,
+      );
       messenger.showSnackBar(
         SnackBar(
-          content: Text(describeEnqueueOutcome(queued, present, reactivated)),
+          content: Text(
+            '${describeEnqueueOutcome(queued, present, reactivated)}'
+            '${paused ? ' \u00b7 downloads paused' : ''}',
+          ),
         ),
       );
     } on AppException catch (error) {
@@ -889,9 +937,17 @@ class _BatchDownloadMenu extends ConsumerWidget {
       ..sort();
     final fromController = TextEditingController(text: '${numbers.first}');
     final toController = TextEditingController(text: '${numbers.last}');
-    var audio =
+    final offered = [
+      for (final variant in const [AudioVariant.sub, AudioVariant.dub])
+        if (availableAudio.contains(variant)) variant,
+    ];
+    final variants = offered.isEmpty
+        ? const [AudioVariant.sub, AudioVariant.dub]
+        : offered;
+    final configured =
         ref.read(configControllerProvider).valueOrNull?.audio ??
         AudioVariant.sub;
+    var audio = preferredAudio(configured, availableAudio);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -925,10 +981,7 @@ class _BatchDownloadMenu extends ConsumerWidget {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  for (final variant in const [
-                    AudioVariant.sub,
-                    AudioVariant.dub,
-                  ])
+                  for (final variant in variants)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
@@ -962,7 +1015,7 @@ class _BatchDownloadMenu extends ConsumerWidget {
     if (from == null || to == null) return;
     final low = from <= to ? from : to;
     final high = from <= to ? to : from;
-    final selected = _onePerEpisode(releases, audio)
+    final selected = oneReleasePerEpisode(releases, audio, availableAudio)
         .where((release) => release.number >= low && release.number <= high)
         .toList();
     if (!context.mounted) return;

@@ -72,11 +72,8 @@ class AnimeDetailState {
 }
 
 class AnimeDetailController extends StateNotifier<AnimeDetailState> {
-  AnimeDetailController(
-    this._repository,
-    this.sessionId, {
-    this.titleHint,
-  }) : super(const AnimeDetailState());
+  AnimeDetailController(this._repository, this.sessionId, {this.titleHint})
+    : super(const AnimeDetailState());
 
   final AnimePaheRepository _repository;
   final String sessionId;
@@ -129,7 +126,7 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
         loadingMore: false,
       );
       if (initial && merged.releases.isNotEmpty) {
-        await _probeAvailability(merged.releases.first, token);
+        await _probeAvailability(merged.releases, token);
       }
     } on TimeoutException {
       if (!mounted || token.isCancelled) return;
@@ -167,21 +164,36 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
   }
 
   Future<void> _probeAvailability(
-    AnimeRelease release,
+    List<AnimeRelease> releases,
     CancelToken token,
   ) async {
-    try {
-      final available = await _repository.availableAudio(
-        release,
-        cancel: token,
-      );
-      if (!mounted || token.isCancelled) return;
-      state = state.copyWith(audioAvailability: available);
-    } on DioException {
-      // Availability is optional; the release feed remains the fallback.
-    } on AppException {
-      // Same: do not fail episode browsing for a probe.
+    // The release feed often lists only ONE language even when the play page
+    // exposes both (live 2026-11-03: a feed of all-eng episodes whose play
+    // page had jpn + eng). Probe one representative release per feed audio so
+    // the header chips and the batch default know what the series really has.
+    final targets = <AnimeRelease>[];
+    final seen = <AudioVariant>{};
+    for (final release in releases) {
+      if (seen.add(release.audio)) targets.add(release);
     }
+    final available = <AudioVariant>{...?state.audioAvailability};
+    for (final release in targets) {
+      try {
+        final probed = await _repository
+            .availableAudio(release, cancel: token)
+            .timeout(const Duration(seconds: 20));
+        available.addAll(probed);
+      } on TimeoutException {
+        // Optional probe; a slow play page must not hold the list.
+      } on DioException {
+        // Availability is optional; the release feed remains the fallback.
+      } on AppException {
+        // Same: do not fail episode browsing for a probe.
+      }
+      if (!mounted || token.isCancelled) return;
+    }
+    if (!mounted || token.isCancelled || available.isEmpty) return;
+    state = state.copyWith(audioAvailability: available);
   }
 
   @override
@@ -196,11 +208,14 @@ class AnimeDetailController extends StateNotifier<AnimeDetailState> {
 /// (P6.5 ARCH-02).
 typedef AnimeDetailKey = ({String sessionId, String? titleHint});
 
-final animeDetailControllerProvider = StateNotifierProvider.autoDispose.family<
-    AnimeDetailController, AnimeDetailState, AnimeDetailKey>((ref, key) {
-  return AnimeDetailController(
-    ref.watch(animePaheRepositoryProvider),
-    key.sessionId,
-    titleHint: key.titleHint,
-  )..loadInitial();
-});
+final animeDetailControllerProvider = StateNotifierProvider.autoDispose
+    .family<AnimeDetailController, AnimeDetailState, AnimeDetailKey>((
+      ref,
+      key,
+    ) {
+      return AnimeDetailController(
+        ref.watch(animePaheRepositoryProvider),
+        key.sessionId,
+        titleHint: key.titleHint,
+      )..loadInitial();
+    });
