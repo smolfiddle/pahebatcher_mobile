@@ -26,8 +26,8 @@ stable library dedupe across AnimePahe session rotation, owner-safe MediaStore
 publishing (no overwrite), page-level auto-retry, visible Download all/Range
 buttons with the old three-dot batch menu removed, recent searches, search
 loading/error polish and a structured README with fresh screenshots. Evidence:
-`docs/V1_1_2_FIX_EVIDENCE.md`. It is committed locally only; no push, tag or
-release is authorized until the user reviews it. Spec 6.5, 9.2 and 11.2 carry
+`docs/V1_1_2_FIX_EVIDENCE.md`. Released 2026-11-11 as v1.1.2 (tag c4d2f1f)
+after the user explicitly requested the release. Spec 6.5, 9.2 and 11.2 carry
 the 2026-11-11 amendments.
 
 ## Non-negotiables

@@ -30,8 +30,8 @@
 | **No accidental re-downloads** | Dedupe follows the series, not AnimePahe's rotating session ID, and checks the public Downloads folder before starting. |
 | **Streaming** | Tokenized loopback HLS proxy → mpv. The proxy applies backpressure so a slow player cannot freeze it. |
 
-Current development build: **1.1.2**. Last public release: **1.1.1**
-([GitHub release](https://github.com/smolfiddle/pahebatcher_mobile/releases/tag/v1.1.1)).
+Current release: **1.1.2**
+([GitHub release](https://github.com/smolfiddle/pahebatcher_mobile/releases/tag/v1.1.2)).
 
 ---
 

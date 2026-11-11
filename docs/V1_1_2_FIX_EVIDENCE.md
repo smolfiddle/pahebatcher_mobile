@@ -1,9 +1,9 @@
 # V1.1.2 Fix Evidence — 2026-11-11
 
-Branch: fix/pbm-1.1.2-downloads-ux
-Build: 1.1.2+5 (versionName 1.1.2, versionCode 5), arm64 debug APK
-Status: local commit only — not pushed, tagged, or released. The user reviews
-this branch before any release.
+Branch: fix/pbm-1.1.2-downloads-ux (fast-forwarded to main)
+Build: 1.1.2+5 (versionName 1.1.2, versionCode 5), arm64 debug and release
+Status: released 2026-11-11 as v1.1.2, tag c4d2f1f, asset
+PaheBatcher-Mobile-v1.1.2-arm64-release.apk.
 
 ## Reported defects
 
@@ -107,16 +107,19 @@ New tests cover:
 
 ### Build and install
 
-    $ flutter build apk --debug --target-platform android-arm64
-    ✓ Built build/app/outputs/flutter-apk/app-debug.apk
+    $ flutter build apk --release --target-platform android-arm64
+    ✓ Built build/app/outputs/flutter-apk/app-release.apk (23.8MB)
 
-    $ tool/package_apk.sh debug arm64
-    dist/PaheBatcher-Mobile-v1.1.2-arm64-debug.apk
+    $ tool/package_apk.sh release arm64
+    dist/PaheBatcher-Mobile-v1.1.2-arm64-release.apk
 
-SHA-256:
+Release SHA-256:
+bec4e6c13d9a3cdf2e3305f515aa9f161bc5ecee539f7c19b469aabb3f7c85d6
+
+Debug SHA-256 (device test build):
 fd5b3117b7750911aee017089cccf97ed129f5c64f97f6ef1299240fd4896571
 
-Installed on TECNO KL6 over the existing app without clearing data:
+Both were installed on TECNO KL6 over the existing app without clearing data:
 
     versionName=1.1.2
     versionCode=5
@@ -150,7 +153,7 @@ Installed on TECNO KL6 over the existing app without clearing data:
 - Streaming was not re-soaked in 1.1.2; the 1.1.1 backpressure fix is
   unchanged.
 - Some releases still fail Cloudflare/Kwik and need the in-app clearance flow.
-- Release signing remains the existing debug signing config; no release or
-  tag was created.
+- Release signing remains the existing debug signing config; production
+  signing is still a human gate.
 - Build warnings about compileSdk 35 versus plugins requesting 36 are
-  non-blocking; the debug build succeeds.
+  non-blocking; both debug and release builds succeed.
