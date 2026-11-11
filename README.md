@@ -30,8 +30,8 @@
 | **No accidental re-downloads** | Dedupe follows the series, not AnimePahe's rotating session ID, and checks the public Downloads folder before starting. |
 | **Streaming** | Tokenized loopback HLS proxy → mpv. The proxy applies backpressure so a slow player cannot freeze it. |
 
-Current release: **1.1.2**
-([GitHub release](https://github.com/smolfiddle/pahebatcher_mobile/releases/tag/v1.1.2)).
+Download the latest APK from
+[GitHub releases](https://github.com/smolfiddle/pahebatcher_mobile/releases/latest).
 
 ---
 
@@ -84,30 +84,6 @@ Current release: **1.1.2**
 
 ---
 
-## What is new in 1.1.2
-
-- **No duplicate episodes after a session rotation.** A completed episode is
-  identified by series + episode + audio + edition, not by AnimePahe's
-  rotating session ID. If the public file already exists, the app registers it
-  as completed instead of downloading it again.
-- **No silent overwrite.** Publishing an episode now carries its task owner;
-  a task will not delete or replace a file owned by another task. MediaStore
-  "name (1).mp4" duplicates left by older builds are reused instead of
-  multiplied.
-- **Failed episodes retry themselves.** Opening a search-series detail page or
-  a local series page re-queues that series' failed episodes once, with a
-  visible notice. The existing per-task retry policy still runs while the page
-  stays open; a manual queue-wide pause is respected.
-- **Batch actions are visible.** The detail page now has real
-  **Download all (SUB/DUB)** and **Range** buttons; the old three-dot batch
-  menu was removed so there is one clear place to act.
-- **Recent searches.** The Search screen remembers the last eight successful
-  queries across restarts, with per-chip removal and Clear all.
-- **Better error layout.** Long challenge/error messages scroll instead of
-  overflowing when the keyboard is open.
-
----
-
 ## Features
 
 ### Download engine
@@ -120,6 +96,8 @@ Current release: **1.1.2**
 - Content-key dedupe plus a library-wide identity for session rotation.
 - MediaStore existence check before enqueue, so a restored registry does not
   re-download a file that is already in Download/PaheBatcher/.
+- Owner-safe publishing: a task never deletes or replaces a file owned by
+  another task, and legacy (n) copies are reused.
 - Transient network/Kwik failures auto-retry up to three times; manual Retry
   resets the budget.
 
@@ -131,7 +109,12 @@ Current release: **1.1.2**
 - Pause all / Resume all / Retry failed, persistent across restart.
 - Local series page with per-episode pause, resume, retry, cancel, delete, and
   raw failure text.
+- Page-level auto-retry: opening a detail or local series page re-queues that
+  series' failed episodes once, with a visible notice.
+- Visible Download all (SUB/DUB) and Range buttons on the detail page.
 - Deleted-file detector marks tasks whose public file disappeared.
+- Long challenge/error messages scroll instead of overflowing when the keyboard
+  is open.
 
 ### Streaming
 
@@ -143,7 +126,8 @@ Current release: **1.1.2**
 ### Library
 
 - Manual watchlist with bookmark toggles and session-ID relinking.
-- Persistent recent searches.
+- Persistent recent searches: the last eight successful queries, with
+  per-chip removal and Clear all.
 - Cloudflare WebView clearance with manual cookie fallback.
 
 ---
@@ -166,7 +150,7 @@ When a task publishes:
 
 This is the fix for the "downloads again and overwrites the old episode"
 report. The library still needs a **manual delete** if you want to remove old
-duplicate files created before 1.1.2; the new build will not add more.
+duplicate files created by older builds; the new build will not add more.
 
 ---
 
@@ -191,13 +175,13 @@ duplicate files created before 1.1.2; the new build will not add more.
     # Debug build + official artifact name
     flutter build apk --debug --target-platform android-arm64
     tool/package_apk.sh debug arm64
-    adb install -r dist/PaheBatcher-Mobile-v1.1.2-arm64-debug.apk
+    adb install -r dist/PaheBatcher-Mobile-*-arm64-debug.apk
 
 A release build uses the same helper:
 
     flutter build apk --release --target-platform android-arm64
     tool/package_apk.sh release arm64
-    # dist/PaheBatcher-Mobile-v1.1.2-arm64-release.apk
+    # dist/PaheBatcher-Mobile-*-arm64-release.apk
 
 The helper writes a SHA-256 sidecar next to the APK. Release signing remains a
 human gate; the current project uses the existing debug signing config.
@@ -277,9 +261,9 @@ build and an IDE are open. Stop daemons when switching variants:
 - **Some releases still fail** with Cloudflare clearance required or
   Could not unpack Kwik page. The page auto-retry and Retry failed give them
   another run; a clearance failure still needs the in-app browser check.
-- **Old duplicate files** created before 1.1.2 are not deleted automatically;
-  the new build simply refuses to create more. Delete them from Downloads if
-  you want the folder clean.
+- **Old duplicate files** created by older builds are not deleted
+  automatically; the new build simply refuses to create more. Delete them from
+  Downloads if you want the folder clean.
 - **Android 15+ dataSync cap** limits foreground service runtime; queued work
   resumes when the app is foregrounded.
 - **Streaming** was device-verified to a 66-second playhead on the TECNO KL6;
@@ -300,7 +284,7 @@ build and an IDE are open. Stop daemons when switching variants:
 | :--- | :--- |
 | [spec_flutter_pahebatcher.md](spec_flutter_pahebatcher.md) | Source of truth, with dated amendments |
 | [docs/V1_1_1_FIX_EVIDENCE.md](docs/V1_1_1_FIX_EVIDENCE.md) | 1.1.1 download/audio/stream evidence |
-| [docs/V1_1_2_FIX_EVIDENCE.md](docs/V1_1_2_FIX_EVIDENCE.md) | 1.1.2 dedupe/auto-retry/search evidence |
+| [docs/V1_1_2_FIX_EVIDENCE.md](docs/V1_1_2_FIX_EVIDENCE.md) | Dedupe, auto-retry and search evidence |
 | [docs/evidence/](docs/evidence/) | Device screenshots and raw task evidence |
 | [docs/DOWNLOAD_RELIABILITY_EVIDENCE.md](docs/DOWNLOAD_RELIABILITY_EVIDENCE.md) | Reliability decisions and tests |
 | [AGENTS.md](AGENTS.md) | Agent rules and stage history |
