@@ -5,6 +5,7 @@ import '../../domain/models/anime.dart';
 import '../providers/search_providers.dart';
 import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/app_logo.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/error_view.dart';
 import 'anime_detail_screen.dart';
@@ -23,6 +24,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   void dispose() {
     _queryController.dispose();
     super.dispose();
+  }
+
+  void _searchFor(String query) {
+    _queryController.text = query;
+    _queryController.selection = TextSelection.collapsed(offset: query.length);
+    ref.read(searchControllerProvider.notifier).onQueryChanged(query);
   }
 
   @override
@@ -73,16 +80,31 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       return ErrorView(error: state.error!, onRetry: controller.retry);
     }
     if (state.isIdle) {
-      return const EmptyState(
-        title: 'Search AnimePahe',
-        message:
-            'Type a title to find a series, then open it to browse '
-            'episodes.',
+      final recent = ref.watch(recentSearchesProvider);
+      if (recent.isEmpty) {
+        return const EmptyState(
+          title: 'Search AnimePahe',
+          message:
+              'Type a title to find a series, then open it to browse '
+              'episodes.',
+        );
+      }
+      return _RecentSearches(
+        recent: recent,
+        onSearch: _searchFor,
+        onRemove: (query) {
+          ref.read(recentSearchesProvider.notifier).remove(query);
+        },
+        onClear: () {
+          ref.read(recentSearchesProvider.notifier).clear();
+        },
       );
     }
     final results = state.results;
     if (results == null) {
-      return const SizedBox.shrink();
+      return state.loading
+          ? const Center(child: CircularProgressIndicator())
+          : const SizedBox.shrink();
     }
     if (results.isEmpty) {
       return EmptyState(
@@ -91,6 +113,77 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     }
     return _ResultGrid(results: results);
+  }
+}
+
+class _RecentSearches extends StatelessWidget {
+  const _RecentSearches({
+    required this.recent,
+    required this.onSearch,
+    required this.onRemove,
+    required this.onClear,
+  });
+
+  final List<String> recent;
+  final ValueChanged<String> onSearch;
+  final ValueChanged<String> onRemove;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListView(
+      key: const ValueKey('recent-searches'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      children: [
+        Row(
+          children: [
+            Text('Recent searches', style: theme.textTheme.titleMedium),
+            const Spacer(),
+            TextButton.icon(
+              key: const ValueKey('recent-searches-clear'),
+              onPressed: onClear,
+              icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+              label: const Text('Clear'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final query in recent)
+              InputChip(
+                key: ValueKey('recent-search-$query'),
+                label: Text(query),
+                onSelected: (_) => onSearch(query),
+                onDeleted: () => onRemove(query),
+                deleteButtonTooltipMessage: 'Remove $query',
+              ),
+          ],
+        ),
+        const SizedBox(height: 28),
+        const Opacity(
+          opacity: 0.85,
+          child: AppLogo(height: 96, semanticLabel: 'PaheBatcher'),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          'Search AnimePahe',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleLarge,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          'Type a title to find a series, then open it to browse episodes.',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
   }
 }
 

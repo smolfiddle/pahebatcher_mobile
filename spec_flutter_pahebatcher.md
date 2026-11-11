@@ -437,6 +437,18 @@ failed tasks with a fresh auto-retry budget. Task-level auto-retry SHALL
 re-queue only transient network failures (max 3, 10/20/40 s) and SHALL be
 suppressed while the queue is paused.
 
+**Amendment 2026-11-11 (v1.1.2 fix round).** Dedupe SHALL be stable across
+AnimePahe session-ID rotation: the library identity is the sanitized series
+title plus episode, audio and edition, not the rotating `animeSessionId`.
+Enqueue SHALL reuse a completed task for that library identity, or register a
+completed task pointing at an existing `Download/PaheBatcher/<series>/` file
+found through MediaStore, and SHALL NOT download the episode again. Publishing
+SHALL never delete or replace an existing episode owned by another task:
+MediaStore `TITLE` carries the task ID, and a non-owner publish returns the
+existing URI; on older storage an existing episode is reused rather than
+overwritten. A failed task from an older session SHALL be
+retargeted at the fresh release instead of creating a second downloader.
+
 #### 6.6 Segment Store & Recovery
 
 | ID     | Requirement                                                                                         |
@@ -970,6 +982,16 @@ per-episode pause/resume/retry/cancel, a progress bar, and the raw failure
 message. Queue actions SHALL never remove completed files without the existing
 confirmation.
 
+**Amendment 2026-11-11 (v1.1.2 fix round).** The Search screen SHALL show the
+eight most recent successful search terms when idle, newest first, with
+individual removal and Clear all; terms are persisted across restarts. The
+Anime Detail screen SHALL expose "Download all (SUB/DUB)" and "Download
+range" as visible primary buttons; the old three-dot batch menu SHALL be
+removed. Opening the Anime
+Detail screen or a local series page SHALL automatically re-queue that
+series' failed episodes once, unless the queue is manually paused; the
+repository's per-task auto-retry remains the in-page retry path.
+
 #### 9.3 Branding
 
 - **Launcher icon:** `flutter_launcher_icons` from `colored_logo.svg` → PNG densities (mdpi–xxxhdpi), plus adaptive icon (foreground + background).
@@ -1081,6 +1103,13 @@ transient network failure, re-queue up to 3 times at 10/20/40 s. Manual resume
 or retry resets the budget. Non-transient classes (challenge, parse, extraction,
 storage, requested audio unavailable) stay failed for the user; retrying them
 silently burns time and hides the real cause.
+
+**Amendment 2026-11-11 (v1.1.2 fix round).** Page-level auto-recovery: when
+Anime Detail or the local series page opens, failed tasks for that series
+SHALL be re-queued once with a fresh budget (the page announces the retry).
+This is suppressed while the queue-wide pause is active and does not loop
+while the page remains open. If the retry fails, the per-task policy above
+still owns the in-page attempts; the manual Retry action remains available.
 
 #### 11.3 Circuit Breakers
 

@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
     private var pendingSavePath: String? = null
     private var pendingSaveFolder: String? = null
     private var pendingSaveMime: String? = null
+    private var pendingSaveOwner: String? = null
     private var pendingSaveResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -41,6 +42,12 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("path"),
                         call.argument<String>("folder"),
                         call.argument<String>("mimeType"),
+                        call.argument<String>("owner"),
+                        result,
+                    )
+                    "findDownload" -> findDownload(
+                        call.argument<String>("folder"),
+                        call.argument<String>("displayName"),
                         result,
                     )
                     "deleteDownload" -> deleteDownload(call.argument<String>("uri"), result)
@@ -146,6 +153,7 @@ class MainActivity : FlutterActivity() {
         path: String?,
         folder: String?,
         mimeType: String?,
+        owner: String?,
         result: MethodChannel.Result,
     ) {
         if (path == null) {
@@ -159,6 +167,7 @@ class MainActivity : FlutterActivity() {
             pendingSavePath = path
             pendingSaveFolder = folder
             pendingSaveMime = mimeType
+            pendingSaveOwner = owner
             pendingSaveResult = result
             requestPermissions(
                 arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
@@ -178,7 +187,7 @@ class MainActivity : FlutterActivity() {
         }
         executor.execute {
             try {
-                val uri = copyToDownloads(source, safeFolder, safeMime)
+                val uri = copyToDownloads(source, safeFolder, safeMime, owner)
                 runOnUiThread { result.success(uri.toString()) }
             } catch (error: Exception) {
                 runOnUiThread { result.error("save_failed", error.message, null) }
@@ -210,50 +219,142 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private data class ExistingMedia(val id: Long, val owner: String?)
+
+    private fun relativeDownloadPath(folder: String): String = buildString {
+        append(Environment.DIRECTORY_DOWNLOADS)
+        append("/PaheBatcher")
+        if (folder.isNotEmpty()) {
+            append("/")
+            append(folder)
+        }
+    }
+
+    private fun downloadDirectory(folder: String): File = File(
+        Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_DOWNLOADS,
+        ),
+        if (folder.isEmpty()) "PaheBatcher" else "PaheBatcher/$folder",
+    )
+
+    /** Finds an existing episode, including "name (1).mp4" legacy copies. */
+    private fun findExistingMedia(
+        collection: Uri,
+        relativePath: String,
+        displayName: String,
+    ): ExistingMedia? {
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.TITLE,
+        )
+        val selector =
+            "${MediaStore.Downloads.RELATIVE_PATH}=? AND " +
+                "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+        contentResolver.query(
+            collection,
+            projection,
+            selector,
+            arrayOf("$relativePath/", "$displayName%"),
+            "${MediaStore.Downloads._ID} ASC",
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                return ExistingMedia(cursor.getLong(0), cursor.getString(1))
+            }
+        }
+        return null
+    }
+
+    private fun findDownload(
+        folder: String?,
+        displayName: String?,
+        result: MethodChannel.Result,
+    ) {
+        val safeFolder = sanitizeFolder(folder)
+        val name = displayName?.trim()
+        if (name.isNullOrEmpty()) {
+            result.error("bad_args", "Missing download name", null)
+            return
+        }
+        executor.execute {
+            try {
+                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val collection = MediaStore.Downloads.getContentUri(
+                        MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                    )
+                    val existing = findExistingMedia(
+                        collection,
+                        relativeDownloadPath(safeFolder),
+                        name,
+                    )
+                    existing?.let { ContentUris.withAppendedId(collection, it.id) }
+                } else {
+                    val directory = downloadDirectory(safeFolder)
+                    val exact = File(directory, name)
+                    val legacy = if (exact.exists()) {
+                        exact
+                    } else {
+                        val stem = name.substringBeforeLast('.')
+                        directory.listFiles()?.firstOrNull { candidate ->
+                            candidate.name == name || candidate.name.startsWith("$stem (")
+                        }
+                    }
+                    legacy?.let { Uri.fromFile(it) }
+                }
+                runOnUiThread { result.success(uri?.toString()) }
+            } catch (error: Exception) {
+                runOnUiThread { result.error("find_failed", error.message, null) }
+            }
+        }
+    }
+
     private fun copyToDownloads(
         source: File,
         folder: String,
         mimeType: String,
+        owner: String?,
     ): Uri {
-        val relativePath = buildString {
-            append(Environment.DIRECTORY_DOWNLOADS)
-            append("/PaheBatcher")
-            if (folder.isNotEmpty()) {
-                append("/")
-                append(folder)
-            }
-        }
+        val relativePath = relativeDownloadPath(folder)
+        val isImage = mimeType.startsWith("image/")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val collection = MediaStore.Downloads.getContentUri(
                 MediaStore.VOLUME_EXTERNAL_PRIMARY,
             )
             val storedPath = "$relativePath/"
-            val selector =
-                "${MediaStore.Downloads.RELATIVE_PATH}=? AND " +
-                    "${MediaStore.Downloads.DISPLAY_NAME}=?"
-            deleteMediaEntries(
-                collection,
-                selector,
-                arrayOf(storedPath, source.name),
-            )
-            // Posters were accumulating as poster (1).jpg ... poster (13).jpg:
-            // MediaStore renamed the re-inserted image instead of replacing
-            // it. A poster is series-level, so drop every poster* row in this
-            // folder before inserting the fresh one (episodes keep exact-name
-            // replacement).
-            if (mimeType.startsWith("image/") && source.name.startsWith("poster")) {
+            if (isImage && source.name.startsWith("poster")) {
+                // A poster is series-level; keep one current poster and drop
+                // the poster (n).jpg duplicates older builds left behind.
                 deleteMediaEntries(
                     collection,
                     "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? AND " +
                         "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
                     arrayOf("$relativePath/%", "poster%"),
                 )
+            } else if (!isImage) {
+                val existing = findExistingMedia(collection, relativePath, source.name)
+                if (existing != null) {
+                    val owned = owner != null && existing.owner == owner
+                    if (!owned) {
+                        // Do not replace another task's file. A re-download
+                        // with a fresh session must reuse the existing episode.
+                        return ContentUris.withAppendedId(collection, existing.id)
+                    }
+                    // Same task retrying: replace it and remove legacy copies.
+                    deleteMediaEntries(
+                        collection,
+                        "${MediaStore.Downloads.RELATIVE_PATH}=? AND " +
+                            "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
+                        arrayOf(storedPath, "${source.name}%"),
+                    )
+                }
             }
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, source.name)
                 put(MediaStore.Downloads.MIME_TYPE, mimeType)
                 put(MediaStore.Downloads.RELATIVE_PATH, storedPath)
                 put(MediaStore.Downloads.IS_PENDING, 1)
+                if (!isImage && owner != null) {
+                    put(MediaStore.Downloads.TITLE, owner)
+                }
             }
             val item = contentResolver.insert(collection, values)
                 ?: throw IOException("Could not create Downloads entry")
@@ -266,26 +367,14 @@ class MainActivity : FlutterActivity() {
             return item
         }
 
-        val directory = File(
-            Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS,
-            ),
-            if (folder.isEmpty()) "PaheBatcher" else "PaheBatcher/$folder",
-        )
+        val directory = downloadDirectory(folder)
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("Could not create Download/PaheBatcher folder")
         }
-        val isImage = mimeType.startsWith("image/")
-        var target = File(directory, source.name)
-        var suffix = 1
-        while (target.exists() && !isImage) {
-            val name = source.nameWithoutExtension
-            val extension = source.extension
-            target = File(
-                directory,
-                if (extension.isEmpty()) "$name (${suffix++})"
-                else "$name (${suffix++}).$extension",
-            )
+        val target = File(directory, source.name)
+        if (!isImage && target.exists()) {
+            // Legacy storage has no owner column; never overwrite an episode.
+            return Uri.fromFile(target)
         }
         source.copyTo(target, overwrite = isImage)
         return Uri.fromFile(target)
@@ -330,14 +419,16 @@ class MainActivity : FlutterActivity() {
         val path = pendingSavePath
         val folder = pendingSaveFolder
         val mimeType = pendingSaveMime
+        val owner = pendingSaveOwner
         val result = pendingSaveResult
         pendingSavePath = null
         pendingSaveFolder = null
         pendingSaveMime = null
+        pendingSaveOwner = null
         pendingSaveResult = null
         if (path == null || result == null) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            saveDownload(path, folder, mimeType, result)
+            saveDownload(path, folder, mimeType, owner, result)
         } else {
             result.error("permission_denied", "Storage permission denied", null)
         }

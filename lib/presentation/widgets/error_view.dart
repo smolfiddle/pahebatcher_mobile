@@ -85,8 +85,9 @@ class ErrorView extends StatelessWidget {
     if (compact) {
       return Padding(padding: const EdgeInsets.all(16), child: content);
     }
-    return Center(
-      child: Padding(padding: const EdgeInsets.all(24), child: content),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Center(child: content),
     );
   }
 }

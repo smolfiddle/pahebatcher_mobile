@@ -89,6 +89,9 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
     // Default output goes to the public Download/PaheBatcher folder. A
     // configured outputDir keeps the legacy app-private behaviour.
     publish: configured.isEmpty ? const DownloadDestination().publish : null,
+    findPublished: configured.isEmpty
+        ? const DownloadDestination().find
+        : null,
     posterBytes: (url) => ref.read(posterLoaderProvider).load(url),
   );
 

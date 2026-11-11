@@ -17,6 +17,7 @@ import 'package:pahebatcher/domain/models/anime.dart';
 import 'package:pahebatcher/domain/models/audio_variant.dart';
 import 'package:pahebatcher/domain/models/download_task.dart';
 import 'package:pahebatcher/domain/models/stream_info.dart';
+import 'package:pahebatcher/services/download_destination.dart';
 
 class FakeClearanceStore implements ClearanceStore {
   Clearance? stored;
@@ -224,6 +225,7 @@ void main() {
     int resolveAhead = 1,
     bool keepTemp = false,
     PublishFile? publish,
+    FindPublished? findPublished,
     Future<Uint8List?> Function(String url)? posterBytes,
     TaskRegistry? registry,
     Future<void> Function(Duration)? sleepOverride,
@@ -244,6 +246,7 @@ void main() {
       ),
       remux: (ts) async => ts,
       publish: publish,
+      findPublished: findPublished,
       posterBytes: posterBytes,
       sleep: sleepOverride ?? (_) async {},
     );
@@ -290,17 +293,93 @@ void main() {
     await repo.dispose();
   });
 
-  test('publishes episode and poster into the series folder', () async {
-    final client = await clientFor(3);
-    final calls = <({String folder, String mimeType, String name})>[];
+  test('rotated anime session does not re-download the same episode', () async {
+    final client = await clientFor(1);
     final repo = buildRepo(
       client,
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      publish: (source, {required folder, mimeType = 'video/mp4'}) async {
+    );
+
+    final first = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(first.taskId)
+        .firstWhere((task) => task.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    final rotated = Anime(
+      sessionId: 'anime-2',
+      title: 'Naruto',
+      pageUrl: Uri.parse('https://animepahe.pw/anime/anime-2'),
+    );
+    final outcome = await repo.enqueue(
+      rotated,
+      AnimeRelease(
+        number: 1,
+        sessionId: 'ep-1-new-session',
+        animeSessionId: 'anime-2',
+        audio: AudioVariant.sub,
+        playUrl: Uri.parse('https://animepahe.pw/play/anime-2/ep-1-new'),
+      ),
+    );
+
+    expect(outcome.status, EnqueueStatus.alreadyPresent);
+    expect(outcome.task.taskId, first.taskId);
+    expect(
+      repo.tasks.where((task) => task.state == TaskState.completed),
+      hasLength(1),
+    );
+    await repo.dispose();
+  });
+
+  test('an existing public episode file is reused, not downloaded again', () async {
+    final client = await clientFor(1);
+    var findCalls = 0;
+    final existing = Uri.parse(
+      'content://media/external_primary/downloads/4242',
+    );
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      publish: (source, {
+        required folder,
+        mimeType = 'video/mp4',
+        String? owner,
+      }) async => existing,
+      findPublished: ({required folder, required displayName}) async {
+        findCalls++;
+        expect(folder, 'Naruto');
+        expect(displayName, 'E001 - SUB.mp4');
+        return PublishedDownload(uri: existing, displayName: displayName);
+      },
+    );
+
+    final outcome = await repo.enqueue(anime(), release());
+
+    expect(findCalls, 1);
+    expect(outcome.status, EnqueueStatus.alreadyPresent);
+    expect(outcome.task.state, TaskState.completed);
+    expect(outcome.task.outputPath, existing);
+    expect(outcome.task.totalSegments, 1);
+    expect(outcome.task.completedSegments, 1);
+    await repo.dispose();
+  });
+
+  test('publishes episode and poster into the series folder', () async {
+    final client = await clientFor(3);
+    final calls = <({String folder, String mimeType, String name, String? owner})>[];
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      publish: (source, {
+        required folder,
+        mimeType = 'video/mp4',
+        String? owner,
+      }) async {
         calls.add((
           folder: folder,
           mimeType: mimeType,
           name: source.uri.pathSegments.last,
+          owner: owner,
         ));
         return Uri.parse('content://media/downloads/${calls.length}');
       },
@@ -318,9 +397,11 @@ void main() {
     expect(calls[0].folder, 'Naruto');
     expect(calls[0].mimeType, 'video/mp4');
     expect(calls[0].name, 'E001 - SUB.mp4');
+    expect(calls[0].owner, task.taskId);
     expect(calls[1].folder, 'Naruto');
     expect(calls[1].mimeType, 'image/jpeg');
     expect(calls[1].name, 'poster.jpg');
+    expect(calls[1].owner, isNull);
     await repo.dispose();
   });
 
@@ -330,7 +411,11 @@ void main() {
     final repo = buildRepo(
       client,
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      publish: (source, {required folder, mimeType = 'video/mp4'}) async {
+      publish: (source, {
+        required folder,
+        mimeType = 'video/mp4',
+        String? owner,
+      }) async {
         publishes++;
         return Uri.parse('content://media/downloads/$publishes');
       },

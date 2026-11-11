@@ -1,281 +1,296 @@
-<div align="center">
-
-<img src="assets/logo/colored_logo.svg" alt="PaheBatcher Mobile" width="180"/>
-
 # PaheBatcher Mobile
 
-**Batch anime downloader for Android — stream or save, with crash-resilient resume.**
+<p align="center">
+  <img src="assets/logo/colored_logo.svg" alt="PaheBatcher Mobile" width="160"/>
+</p>
 
-Flutter Android port of the [`pahebatcher`](https://github.com/smolfiddle/pahebatcher) CLI.
+<p align="center">
+  <strong>Batch anime downloader for Android.</strong><br/>
+  Search, queue a season, pause the queue, and stream with mpv.
+</p>
 
-</div>
+<p align="center">
+  <a href="https://github.com/smolfiddle/pahebatcher_mobile/releases/latest">Latest release</a>
+  ·
+  <a href="spec_flutter_pahebatcher.md">Specification</a>
+  ·
+  <a href="docs/V1_1_1_FIX_EVIDENCE.md">1.1.1 evidence</a>
+</p>
+
+---
+
+## At a glance
+
+| What you get | How it works |
+| :--- | :--- |
+| **Batch downloads** | Queue one episode, a range, or every episode; the engine resolves ahead and writes segments atomically. |
+| **SUB / DUB** | The play page is authoritative. Batch picks the audio that actually exists, and fails loudly if the requested one does not. |
+| **Resume** | Interrupted downloads continue from the last verified segment, never from zero. |
+| **Queue control** | Pause all, resume all, retry failed; the pause survives a restart. |
+| **No accidental re-downloads** | Dedupe follows the series, not AnimePahe's rotating session ID, and checks the public Downloads folder before starting. |
+| **Streaming** | Tokenized loopback HLS proxy → mpv. The proxy applies backpressure so a slow player cannot freeze it. |
+
+Current development build: **1.1.2**. Last public release: **1.1.1**
+([GitHub release](https://github.com/smolfiddle/pahebatcher_mobile/releases/tag/v1.1.1)).
 
 ---
 
 ## Screenshots
 
-<div align="center">
-  <img src="docs/evidence/p3_5/watchlist/00-search-bookmark.png" alt="Search" width="200"/>
-  <img src="docs/evidence/p2/01-anime-detail.png" alt="Anime Detail" width="200"/>
-  <img src="docs/evidence/download-reliability/07-downloads-progress.png" alt="Downloads" width="200"/>
-</div>
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/01-downloads.png" alt="Downloads tab" width="230"/><br/>
+      <sub><b>Downloads</b> — queue state, aggregate progress, series groups</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/02-series.png" alt="Local series page" width="230"/><br/>
+      <sub><b>Local series</b> — every episode, progress, pause/retry/cancel</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/03-detail-actions.png" alt="Series detail with visible batch buttons" width="230"/><br/>
+      <sub><b>Series detail</b> — visible Download all / Range buttons</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/04-recent-searches.png" alt="Search and recent searches" width="230"/><br/>
+      <sub><b>Search</b> — recent searches, removals and Clear all</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/05-settings.png" alt="Settings" width="230"/><br/>
+      <sub><b>Settings</b> — quality, audio, workers, retries, cache</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/06-streaming.png" alt="mpv streaming" width="230"/><br/>
+      <sub><b>Streaming</b> — mpv through the loopback proxy</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/07-watchlist.png" alt="Watchlist" width="230"/><br/>
+      <sub><b>Watchlist</b> — bookmarks and session relinking</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/08-auto-retry.png" alt="Failed episode retrying automatically" width="230"/><br/>
+      <sub><b>Auto-retry</b> — opening a series re-queues its failed episodes</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/evidence/v1_1_2/09-dedupe.png" alt="Download all skips completed episodes" width="230"/><br/>
+      <sub><b>Dedupe</b> — “1 queued · 5 already present” instead of re-downloading</sub>
+    </td>
+  </tr>
+</table>
 
-<div align="center">
-  <img src="docs/evidence/p3_5/downloads-grouping/00-grouped.png" alt="Grouped Downloads" width="200"/>
-  <img src="docs/evidence/p5-p6-final/01-downloads-rows.png" alt="Series View" width="200"/>
-  <img src="docs/evidence/p3/03-vlc-playback.png" alt="Playback" width="200"/>
-</div>
+---
 
-<div align="center">
-  <img src="docs/evidence/p3/01-download-completed.png" alt="Download Complete" width="200"/>
-  <img src="docs/evidence/p3/17-stream-mpv.png" alt="Stream in mpv" width="200"/>
-  <img src="docs/evidence/p3_5/watchlist/01-watchlist-persisted.png" alt="Watchlist" width="200"/>
-</div>
+## What is new in 1.1.2
+
+- **No duplicate episodes after a session rotation.** A completed episode is
+  identified by series + episode + audio + edition, not by AnimePahe's
+  rotating session ID. If the public file already exists, the app registers it
+  as completed instead of downloading it again.
+- **No silent overwrite.** Publishing an episode now carries its task owner;
+  a task will not delete or replace a file owned by another task. MediaStore
+  "name (1).mp4" duplicates left by older builds are reused instead of
+  multiplied.
+- **Failed episodes retry themselves.** Opening a search-series detail page or
+  a local series page re-queues that series' failed episodes once, with a
+  visible notice. The existing per-task retry policy still runs while the page
+  stays open; a manual queue-wide pause is respected.
+- **Batch actions are visible.** The detail page now has real
+  **Download all (SUB/DUB)** and **Range** buttons; the old three-dot batch
+  menu was removed so there is one clear place to act.
+- **Recent searches.** The Search screen remembers the last eight successful
+  queries across restarts, with per-chip removal and Clear all.
+- **Better error layout.** Long challenge/error messages scroll instead of
+  overflowing when the keyboard is open.
 
 ---
 
 ## Features
 
-### Download Engine
-- **Batch download** — queue single episodes, ranges, or entire seasons
-- **Crash-resilient resume** — atomic segment writes; interrupted downloads resume from the exact segment
-- **Concurrent prefetch** — stream URL resolution runs ahead of downloads for higher throughput
-- **SUB/DUB selection** — series availability is read from the play page, so a batch defaults to SUB when SUB exists even if the release feed lists only DUB
-- **Smart dedupe** — one task per episode + audio; completed episodes are never re-downloaded
-- **Playlist fingerprint** — resume never mixes segments from different playlists
-- **Task auto-retry** — transient network failures re-queue up to 3 times (10/20/40 s); manual retry resets the budget
+### Download engine
 
-### Downloads Management
-- **Series grouping** — downloads organized by anime with poster, summary, and status
-- **Local series page** — tap a series to view episodes instantly (no network fetch)
-- **Series delete** — remove all downloads for a series with one tap and confirmation
-- **Deleted-file detector** — tasks whose files were deleted externally are marked automatically
-- **Pause / Resume / Retry / Cancel** — full control over every task
-- **Queue controls** — Pause all / Resume all / Retry failed at the Downloads tab and per series; a queue-wide pause survives restart
-- **Progress header** — aggregate segments, active/paused/failed counts, and per-series progress
+- Atomic segment writes (.tmp → rename), SHA-256 checks per segment.
+- Crash-resilient resume with a playlist fingerprint guard.
+- Configurable parallel episodes, per-episode segment workers, and
+  resolve-ahead buffer.
+- SUB/DUB selection from the play page's real availability.
+- Content-key dedupe plus a library-wide identity for session rotation.
+- MediaStore existence check before enqueue, so a restored registry does not
+  re-download a file that is already in Download/PaheBatcher/.
+- Transient network/Kwik failures auto-retry up to three times; manual Retry
+  resets the budget.
+
+### Downloads management
+
+- Series grouping by normalized title (sessions that rotate still group
+  together).
+- Aggregate header with completed/active/paused/failed counts.
+- Pause all / Resume all / Retry failed, persistent across restart.
+- Local series page with per-episode pause, resume, retry, cancel, delete, and
+  raw failure text.
+- Deleted-file detector marks tasks whose public file disappeared.
 
 ### Streaming
-- **External player** — mpv for HLS streams, Android chooser for downloaded files
-- **Backpressured HLS proxy** — segment writes yield to the event loop, so a slow player socket cannot freeze the proxy and stall playback at the buffer boundary
-- **Background streaming** — `mediaPlayback` foreground service keeps the process alive while the external player is foreground
 
-### Watchlist
-- **Manual bookmark** — long-press a search result or tap the bookmark on the detail screen
-- **Session ID relinking** — find new sessions when AnimePahe rotates IDs (search by title)
+- External mpv playback through a tokenized loopback HLS proxy.
+- Backpressured segment writes and a bounded upstream timeout.
+- Foreground mediaPlayback service while the external player is foreground.
+- mpv is the supported HLS player; VLC and NextPlayer stall on the proxy.
 
-### Cloudflare
-- **WebView clearance** — in-app browser check solver with `cf_clearance` capture
-- **Manual cookie fallback** — paste cookies from a desktop browser when automation fails
-- **Hidden WebView transport** — site requests run through a browser engine that bypasses TLS fingerprinting
+### Library
+
+- Manual watchlist with bookmark toggles and session-ID relinking.
+- Persistent recent searches.
+- Cloudflare WebView clearance with manual cookie fallback.
 
 ---
 
-## Requirements
+## Download safety model
+
+    enqueue
+      ├─ exact task exists?           → reuse (completed / failed / queued)
+      ├─ same series+episode+audio?   → reuse even if animeSessionId rotated
+      ├─ public file already exists?  → register completed, do not download
+      └─ otherwise                    → queue one task
+
+When a task publishes:
+
+1. MediaStore is queried for the same episode name (including (n) copies).
+2. If a file exists and is owned by **another** task, the existing URI is
+   returned; nothing is deleted.
+3. If the same task is retrying, it may replace its own file.
+4. Posters are series-level and are replaced as a single poster.jpg.
+
+This is the fix for the "downloads again and overwrites the old episode"
+report. The library still needs a **manual delete** if you want to remove old
+duplicate files created before 1.1.2; the new build will not add more.
+
+---
+
+## Install
+
+### Requirements
 
 | Requirement | Value |
 | :--- | :--- |
-| Flutter | 3.24+ / Dart 3.5+ |
-| Android SDK | compileSdk 35 |
-| Android version | 7.0 (API 24) or higher |
-| Architecture | arm64-v8a, armeabi-v7a |
-| External player | [mpv](https://play.google.com/store/apps/details?id=is.xyz.mpv) (for HLS streaming) |
+| Flutter | 3.41+ |
+| Dart | 3.11+ |
+| Android | 7.0 (API 24) or newer |
+| ABI | arm64-v8a (current APK) |
+| Stream player | [mpv](https://play.google.com/store/apps/details?id=is.xyz.mpv) |
+
+### Build from source
+
+    git clone https://github.com/smolfiddle/pahebatcher_mobile.git
+    cd pahebatcher_mobile
+    flutter pub get
+
+    # Debug build + official artifact name
+    flutter build apk --debug --target-platform android-arm64
+    tool/package_apk.sh debug arm64
+    adb install -r dist/PaheBatcher-Mobile-v1.1.2-arm64-debug.apk
+
+A release build uses the same helper:
+
+    flutter build apk --release --target-platform android-arm64
+    tool/package_apk.sh release arm64
+    # dist/PaheBatcher-Mobile-v1.1.2-arm64-release.apk
+
+The helper writes a SHA-256 sidecar next to the APK. Release signing remains a
+human gate; the current project uses the existing debug signing config.
 
 ---
 
-## Installation
+## Quick start
 
-### From source
+1. **Search** a title (or pick a recent search), then open the series.
+2. Check the **SUB/DUB** chips; the detail page shows what the play page
+   actually offers.
+3. Tap **Download all (SUB)** for the season, or **Range** for selected
+   episodes. Individual episodes use the download icon on each row.
+4. Open **Downloads** to watch progress. Use the menu for queue-wide actions;
+   tap a series for per-episode control.
+5. Tap a completed episode to open it, or use **Stream** on the detail page to
+   open mpv.
 
-```sh
-# Clone the repository
-git clone <repo-url>
-cd flutter_pahebatcher
+### Where files go
 
-# Install dependencies
-flutter pub get
+    Download/PaheBatcher/<series>/
+      E001 - SUB.mp4
+      E002 - SUB.mp4
+      poster.jpg
 
-# Build debug APK
-flutter build apk --debug
-
-# Install on connected device
-adb install -r build/app/outputs/flutter-apk/app-debug.apk
-```
-
-### Release build
-
-```sh
-flutter build apk --release --target-platform android-arm64
-```
+Completed downloads are also visible to the system Downloads app.
 
 ---
 
-## Usage
+## Architecture
 
-### 1. Search and Browse
+    AnimePahe search / API
+            │
+            ▼
+    Hidden WebView fetch() transport ──► Kwik unpacker
+            │
+            ▼
+    HLS resolver (playlist, AES-128, workers)
+            │
+            ▼
+    Atomic segment store ──► remux ──► MediaStore / app storage
+            │
+            └──► tokenized loopback proxy ──► mpv
 
-Tap **Search** and type an anime title. Open a series to browse episodes with
-SUB/DUB chips, episode count, and download status badges.
+Key layers:
 
-### 2. Download Episodes
-
-| Action | How |
-| :--- | :--- |
-| **Single episode** | Tap the download icon on any episode row |
-| **Batch download** | Tap the three-dot menu → "Download all" or "Download range" |
-| **Audio selection** | A dialog appears when SUB and DUB are both available |
-
-Downloads run in the background with a persistent notification showing
-aggregate progress.
-
-### 3. Manage Downloads
-
-The **Downloads** tab shows an aggregate progress header and series grouped
-by anime. The three-dot menu holds **Pause all**, **Resume all**, and **Retry
-failed**; the trash icon deletes a series and all its files. Tap any series to
-open its local episode list and the same scoped queue actions.
-
-Each episode tile has:
-- **Pause** — pause an active download
-- **Resume** — resume a paused download
-- **Retry** — retry a failed download
-- **Cancel** — remove the queued/partial task (partial segments are discarded)
-- **Delete** — remove a completed download and its file
-
-### 4. Stream
-
-Tap an episode → **Stream** → opens mpv with a tokenized loopback HLS proxy.
-The proxy handles all AnimePahe/Kwik headers so the player needs no
-configuration.
-
-> **Note:** mpv is the only supported stream player. VLC and NextPlayer stall
-> or fail on the proxy stream.
-
-### 5. Watchlist
-
-Long-press a search result or tap the bookmark icon on the detail screen to
-add a series to your watchlist. If AnimePahe rotates the session ID, tap the
-link icon on a watchlist entry to find the new session automatically.
-
-### 6. Settings
-
-Configure quality (360p–1080p), audio variant, parallel episodes (1–8),
-segment workers (1–16), resolve-ahead buffer, auto-retry, cache TTL, and
-Cloudflare clearance TTL. Manual cookie entry is available when automation
-fails.
-
----
-
-## How It Works
-
-```
-┌──────────────┐     ┌──────────────────┐     ┌─────────────────┐
-│  AnimePahe   │────▶│ Hidden WebView   │────▶│  Kwik Unpacker  │
-│  search/API  │     │ fetch() transport │     │  (JS p.a.c.k.e.r)│
-└──────────────┘     └──────────────────┘     └────────┬────────┘
-                                                       │ M3U8 URL
-                       ┌───────────────────────────────▼────────┐
-                       │            HLS Download Engine          │
-                       │  Atomic segments · AES-128 · Resume     │
-                       └───────────────────┬────────────────────┘
-                                           │
-                       ┌───────────────────▼────────────────────┐
-                       │     MediaStore / App Storage            │
-                       │  Download/PaheBatcher/<series>/         │
-                       └────────────────────────────────────────┘
-```
-
-- **Atomic segment writes** — each segment is written to a `.tmp` file,
-  flushed, then renamed. A process kill never corrupts a completed segment.
-- **Checksum validation** — SHA-256 recorded per segment; corrupt segments
-  are re-downloaded on resume.
-- **Playlist fingerprint** — resume verifies the media playlist hasn't changed;
-  drift resets the segment store to prevent mixing generations.
-- **Single retry owner** — segment-level retries with exponential backoff and
-  cancellable delays. `autoRetry = false` disables all retries.
-
----
-
-## Tech Stack
-
-| Component | Technology |
-| :--- | :--- |
-| Framework | Flutter / Dart |
-| State management | Riverpod |
-| HTTP / TLS | Dio + hidden WebView `fetch()` transport |
-| HTML parsing | `package:html` |
-| HLS parsing | `lm_video_download` (parser + AES decryptor) |
-| Cloudflare | `flutter_inappwebview` + native CookieManager |
-| Foreground service | `flutter_foreground_task` |
-| Secure storage | `flutter_secure_storage` (Keystore) |
-| MediaStore export | Method channel → MediaStore API |
-| External playback | mpv (HLS) / Android chooser (MP4) |
-
----
-
-## Project Structure
-
-```
-lib/
-├── data/
-│   ├── cache/           # TTL cache
-│   ├── download/        # HLS engine (parser, decrypt, plan)
-│   ├── http/            # HTTP client, WebView transport, challenge detection
-│   ├── repositories/    # AnimePahe, Cloudflare, Config, Download, Watchlist
-│   ├── scraping/        # AnimePahe parser, Kwik extractor
-│   └── storage/         # Segment store (atomic writes), Task registry
-├── domain/
-│   ├── errors.dart      # Typed error taxonomy
-│   └── models/          # Anime, DownloadTask, StreamInfo, WatchlistEntry
-├── presentation/
-│   ├── providers/       # Riverpod providers
-│   ├── screens/         # Search, Detail, Downloads, Watchlist, Settings
-│   └── widgets/         # Shared UI components
-└── services/            # HLS proxy, external player, notifications
-```
+- lib/data/http/ — Dio + WebView transport, challenge detection.
+- lib/data/download/ — HLS parsing, decrypt, plan, segment engine.
+- lib/data/repositories/ — AnimePahe, Cloudflare, config, downloads,
+  watchlist, recent searches.
+- lib/services/ — HLS proxy, external player, notifications, MediaStore
+  destination.
+- lib/presentation/ — Riverpod providers and screens.
 
 ---
 
 ## Development
 
-```sh
-# Run analyzer
-flutter analyze
+    flutter analyze
+    flutter test
+    flutter test --concurrency=1   # low-memory hosts
+    flutter build apk --debug --target-platform android-arm64
+    tool/package_apk.sh debug arm64
 
-# Run tests
-flutter test --concurrency=1
+The build is bounded to a single Gradle worker and a 1.25 GB heap in
+android/gradle.properties; this avoids OOM on an 8 GB host when a device
+build and an IDE are open. Stop daemons when switching variants:
 
-# Build debug APK
-flutter build apk --debug
-
-# Run on device
-flutter run -d <device-id>
-
-# Format code
-dart format .
-```
+    cd android && ./gradlew --stop
 
 ---
 
-## Known Limitations
+## Known limitations
 
-- **In-app playback** is descoped. External player is the product decision.
-- **mpv only** for HLS streams. VLC and NextPlayer stall on the proxy stream.
-- **Android 15+ `dataSync` cap** — foreground service has a 6-hour/24-hour
-  cumulative limit. Downloads resume when the app is foregrounded.
-- **T-10 soak** was waived. Foreground-service survival across 30 minutes of
-  backgrounding was not recorded as a soak test.
-- **Dual-audio pages** are verified on the TECNO KL6 for the 2026-11-03 test series (play page exposed both jpn and eng); the rest of the catalog is not exhaustively verified.
-- **Streaming** was verified to a 66-second playhead on the TECNO KL6; a full-episode or screen-off soak was not recorded. The TECNO freezer can park the app process while mpv is foreground; the proxy backpressure fix is what kept segments flowing in the device test.
-- **Some episodes still fail** with `Cloudflare clearance required` or `Could not unpack Kwik page`. Retry failed re-queues them, and transient Kwik failures auto-retry up to three times; a clearance failure still needs the normal in-app clearance flow.
-- **Duplicate posters** left by builds before 1.1.1 (`poster (n).jpg`) are cleaned on the next poster publish for that series; new publishes keep one poster.
-- **Export to MediaStore** is redundant (files are in `Download/PaheBatcher/`).
-  Not implemented.
-- **Watchlist reconciliation** is descoped (2026-10-31): no automatic
-  new-episode checks and no auto-download. Episode discovery belongs to
-  external trackers; the watchlist stays a manual list with session
-  relinking, and opening an entry always shows the live episode list.
-- **Changing the download location** applies after an app restart (the
-  engine is built once at launch; other settings apply immediately).
+- **External player only.** In-app playback is descoped; mpv is the supported
+  HLS player.
+- **Some releases still fail** with Cloudflare clearance required or
+  Could not unpack Kwik page. The page auto-retry and Retry failed give them
+  another run; a clearance failure still needs the in-app browser check.
+- **Old duplicate files** created before 1.1.2 are not deleted automatically;
+  the new build simply refuses to create more. Delete them from Downloads if
+  you want the folder clean.
+- **Android 15+ dataSync cap** limits foreground service runtime; queued work
+  resumes when the app is foregrounded.
+- **Streaming** was device-verified to a 66-second playhead on the TECNO KL6;
+  a full episode/screen-off soak is still an open loop.
+- **Dual-audio coverage** is verified on the test series, not the whole
+  catalog.
+- **Changing the download location** requires an app restart (the engine is
+  built once at launch).
+- **Watchlist reconciliation** is descoped: no automatic new-episode checks or
+  auto-download. The watchlist is a manual bookmark list with relinking.
+- **Release signing** is not configured; current APKs use debug signing.
 
 ---
 
@@ -283,20 +298,12 @@ dart format .
 
 | Document | Description |
 | :--- | :--- |
-| [`spec_flutter_pahebatcher.md`](spec_flutter_pahebatcher.md) | **Source of truth** — full technical specification |
-| [`docs/specs/spec_download_reliability_handoff.md`](docs/specs/spec_download_reliability_handoff.md) | Download reliability handoff spec (defect register, invariants, workstreams) |
-| [`docs/AUDIT_SWARM_2026-10-21.md`](docs/AUDIT_SWARM_2026-10-21.md) | Audit swarm findings (36 new defects from codebase scan) |
-| [`docs/DOWNLOAD_RELIABILITY_EVIDENCE.md`](docs/DOWNLOAD_RELIABILITY_EVIDENCE.md) | Reliability + hardening evidence (decisions, tests, device results) |
-
-### Phase Evidence
-
-Device testing evidence (TECNO KL6, Android 14) lives in [`docs/evidence/`](docs/evidence/).
-
-- [`docs/P0_EVIDENCE.md`](docs/P0_EVIDENCE.md) — Spike audit
-- [`docs/P1_EVIDENCE.md`](docs/P1_EVIDENCE.md) — Foundation
-- [`docs/P2_EVIDENCE.md`](docs/P2_EVIDENCE.md) — Scraping & clearance
-- [`docs/P3_EVIDENCE.md`](docs/P3_EVIDENCE.md) — Download engine
-- [`docs/P3_5_EVIDENCE.md`](docs/P3_5_EVIDENCE.md) — Utility slices
+| [spec_flutter_pahebatcher.md](spec_flutter_pahebatcher.md) | Source of truth, with dated amendments |
+| [docs/V1_1_1_FIX_EVIDENCE.md](docs/V1_1_1_FIX_EVIDENCE.md) | 1.1.1 download/audio/stream evidence |
+| [docs/V1_1_2_FIX_EVIDENCE.md](docs/V1_1_2_FIX_EVIDENCE.md) | 1.1.2 dedupe/auto-retry/search evidence |
+| [docs/evidence/](docs/evidence/) | Device screenshots and raw task evidence |
+| [docs/DOWNLOAD_RELIABILITY_EVIDENCE.md](docs/DOWNLOAD_RELIABILITY_EVIDENCE.md) | Reliability decisions and tests |
+| [AGENTS.md](AGENTS.md) | Agent rules and stage history |
 
 ---
 
@@ -304,11 +311,5 @@ Device testing evidence (TECNO KL6, Android 14) lives in [`docs/evidence/`](docs
 
 [MIT](LICENSE) © 2026 PaheBatcher Mobile
 
-PaheBatcher hosts no content and provides no accounts. Users are
-responsible for complying with applicable laws and terms.
-
----
-
-<div align="center">
-  <sub>Built with Flutter · Tested on TECNO KL6 (Android 14)</sub>
-</div>
+PaheBatcher hosts no content and provides no accounts. Users are responsible
+for complying with applicable laws and the terms of the services they use.

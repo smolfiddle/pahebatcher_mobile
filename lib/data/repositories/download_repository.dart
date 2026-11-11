@@ -12,6 +12,7 @@ import 'package:path/path.dart' as p;
 import '../../domain/errors.dart';
 import '../../domain/hosts.dart';
 import '../../domain/models/anime.dart';
+import '../../domain/models/audio_variant.dart';
 import '../../domain/models/download_task.dart';
 import '../../domain/models/stream_info.dart';
 import '../../services/download_destination.dart';
@@ -39,6 +40,10 @@ abstract class DownloadRepository {
   });
 
   List<DownloadTask> get tasks;
+
+  /// True while the user has held the whole queue (new tasks are created
+  /// paused). Page-level auto-retry must not release that hold.
+  bool get queuePaused;
 
   Stream<List<DownloadTask>> watchTasks();
 
@@ -109,6 +114,13 @@ typedef PublishFile =
       File source, {
       required String folder,
       String mimeType,
+      String? owner,
+    });
+
+typedef FindPublished =
+    Future<PublishedDownload?> Function({
+      required String folder,
+      required String displayName,
     });
 
 /// Outcome of one [DownloadRepository.enqueue] call (decision D2, defect D-18).
@@ -161,6 +173,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     required DownloadSettingsProvider settings,
     Future<Uint8List> Function(Uint8List ts)? remux,
     PublishFile? publish,
+    FindPublished? findPublished,
     Future<Uint8List?> Function(String url)? posterBytes,
     Future<bool> Function(Uri uri)? deletePublished,
     Future<void> Function(Duration)? sleep,
@@ -174,6 +187,7 @@ class DefaultDownloadRepository implements DownloadRepository {
        _settings = settings,
        _remux = remux ?? _remuxInIsolate,
        _publish = publish,
+       _findPublished = findPublished,
        _posterBytes = posterBytes,
        _deletePublished =
            deletePublished ?? const DownloadDestination().deletePublished,
@@ -193,6 +207,7 @@ class DefaultDownloadRepository implements DownloadRepository {
   final DownloadSettingsProvider _settings;
   final Future<Uint8List> Function(Uint8List ts) _remux;
   final PublishFile? _publish;
+  final FindPublished? _findPublished;
   final Future<Uint8List?> Function(String url)? _posterBytes;
   final Future<bool> Function(Uri uri) _deletePublished;
   final Future<void> Function(Duration) _sleep;
@@ -210,6 +225,9 @@ class DefaultDownloadRepository implements DownloadRepository {
   /// Queue-wide user pause (2026-11-03 downloads UX). Persisted through
   /// [TaskRegistry]: a paused queue must not resume itself after a restart.
   bool _queuePaused = false;
+
+  @override
+  bool get queuePaused => _queuePaused;
 
   // Scheduler state: admission is coalesced through one microtask (handoff
   // section 5.3) and never starts a runner inside a state transition.
@@ -363,15 +381,12 @@ class DefaultDownloadRepository implements DownloadRepository {
             message: 'already downloaded at ${task.qualityLabel}',
           );
         case TaskState.failed:
-          final reactivated = task.copyWith(
-            state: _queuePaused ? TaskState.paused : TaskState.queued,
-            clearError: true,
-            resetAutoRetries: true,
-            updatedAt: _clock(),
+          final reactivated = _reactivateForRelease(
+            task,
+            anime,
+            release,
+            settings: settings,
           );
-          _tasks[task.taskId] = reactivated;
-          _runtime[task.taskId] ??= _Runtime(settings: settings)
-            ..paused = _queuePaused;
           return EnqueueOutcome(
             task: reactivated,
             status: EnqueueStatus.reactivated,
@@ -387,6 +402,91 @@ class DefaultDownloadRepository implements DownloadRepository {
             task: task,
             status: EnqueueStatus.alreadyPresent,
           );
+      }
+    }
+
+    // Session IDs rotate on AnimePahe. The same episode can come back under a
+    // different animeSessionId, which used to create a second task, re-download
+    // the episode and publish "E002 - SUB (1).mp4" over the old file. The
+    // library identity is the output identity: sanitized series title + episode
+    // + audio + edition, independent of the rotating session ID.
+    final libraryKey = _libraryKey(
+      anime.title,
+      release.number,
+      release.audio,
+      release.edition,
+    );
+    for (final task in _tasks.values) {
+      if (task.state == TaskState.cancelled) continue;
+      if (_libraryKey(
+            task.animeTitle,
+            task.episodeNumber,
+            task.audio,
+            task.edition,
+          ) !=
+          libraryKey) {
+        continue;
+      }
+      if (task.state == TaskState.completed) {
+        return EnqueueOutcome(
+          task: task,
+          status: EnqueueStatus.alreadyPresent,
+          message: 'already downloaded at ${task.qualityLabel}',
+        );
+      }
+      if (task.state == TaskState.failed) {
+        // A stale failed task from an older session: retarget it at the fresh
+        // release instead of creating a duplicate downloader.
+        final reactivated = _reactivateForRelease(
+          task,
+          anime,
+          release,
+          settings: settings,
+        );
+        return EnqueueOutcome(
+          task: reactivated,
+          status: EnqueueStatus.reactivated,
+          message: _queuePaused ? 'downloads are paused' : null,
+        );
+      }
+      return EnqueueOutcome(
+        task: task,
+        status: EnqueueStatus.alreadyPresent,
+        message: task.state == TaskState.paused
+            ? 'already queued and paused'
+            : 'already queued',
+      );
+    }
+
+    // The registry can be missing (fresh install / restored backup) while the
+    // public file is still there. Never download it again or overwrite it.
+    final findPublished = _findPublished;
+    if (findPublished != null && _publish != null) {
+      try {
+        final found = await findPublished(
+          folder: _sanitize(anime.title),
+          displayName: _episodeFileName(release.number, release.audio),
+        );
+        if (found != null) {
+          final existingFile = candidate.copyWith(
+            state: TaskState.completed,
+            outputPath: found.uri,
+            totalSegments: 1,
+            completedSegments: 1,
+            failedSegments: 0,
+            queueSequence: ++_nextSequence,
+            clearError: true,
+            updatedAt: _clock(),
+          );
+          _tasks[existingFile.taskId] = existingFile;
+          return EnqueueOutcome(
+            task: existingFile,
+            status: EnqueueStatus.alreadyPresent,
+            message: 'already in Downloads',
+          );
+        }
+      } catch (_) {
+        // A MediaStore probe failure must not block a legitimate download.
       }
     }
 
@@ -1280,9 +1380,7 @@ class DefaultDownloadRepository implements DownloadRepository {
       p.join(_libraryRoot.path, _sanitize(task.animeTitle)),
     );
     await animeDir.create(recursive: true);
-    final name =
-        'E${task.episodeNumber.toString().padLeft(3, '0')} - '
-        '${task.audio.name.toUpperCase()}.mp4';
+    final name = _episodeFileName(task.episodeNumber, task.audio);
     var target = File(p.join(animeDir.path, name));
     // Decision D7: never silently replace another task's output.
     if (await target.exists()) {
@@ -1333,6 +1431,7 @@ class DefaultDownloadRepository implements DownloadRepository {
         target,
         folder: folder,
         mimeType: 'video/mp4',
+        owner: task.taskId,
       );
       if (!_isCurrent(token) || _isStopped(token)) {
         // A cancel/delete during publish must not leave a public copy the
@@ -1479,6 +1578,54 @@ class DefaultDownloadRepository implements DownloadRepository {
   String _newTaskId() {
     final random = _random.nextInt(1 << 32).toRadixString(16);
     return '${_clock().microsecondsSinceEpoch.toRadixString(16)}-$random';
+  }
+
+  DownloadTask _reactivateForRelease(
+    DownloadTask task,
+    Anime anime,
+    AnimeRelease release, {
+    required DownloadSettings settings,
+  }) {
+    final runtime = _runtime.putIfAbsent(
+      task.taskId,
+      () => _Runtime(settings: settings),
+    );
+    runtime.paused = _queuePaused;
+    runtime.cancelled = false;
+    runtime.resolved = null;
+    runtime.resolving = null;
+    final reactivated = task.copyWith(
+      animeSessionId: anime.sessionId,
+      animeTitle: anime.title,
+      posterUrl: anime.posterUrl,
+      episodeSessionId: release.sessionId,
+      edition: release.edition,
+      clearEdition: release.edition == null || release.edition!.isEmpty,
+      playUrl: release.playUrl,
+      audio: release.audio,
+      state: _queuePaused ? TaskState.paused : TaskState.queued,
+      clearError: true,
+      resetAutoRetries: true,
+      updatedAt: _clock(),
+    );
+    _tasks[task.taskId] = reactivated;
+    return reactivated;
+  }
+
+  String _libraryKey(
+    String title,
+    int episodeNumber,
+    AudioVariant audio,
+    String? edition,
+  ) {
+    final titleKey = _sanitize(title).toLowerCase();
+    final editionKey = (edition == null || edition.isEmpty) ? '' : ':$edition';
+    return '$titleKey:$episodeNumber:${audio.name}$editionKey';
+  }
+
+  static String _episodeFileName(int number, AudioVariant audio) {
+    return 'E${number.toString().padLeft(3, '0')} - '
+        '${audio.name.toUpperCase()}.mp4';
   }
 
   static String _sanitize(String title) {

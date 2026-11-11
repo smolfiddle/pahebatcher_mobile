@@ -16,6 +16,7 @@ import '../providers/network_providers.dart';
 import '../providers/stream_providers.dart';
 import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/auto_retry_failed.dart';
 import '../widgets/error_view.dart';
 import '../widgets/task_helpers.dart';
 
@@ -176,11 +177,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
               icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
               onPressed: _toggleWatchlist,
             ),
-            _BatchDownloadMenu(
-              anime: widget.anime,
-              detail: state.detail,
-              availableAudio: state.availableAudio.toSet(),
-            ),
+
           ],
         ],
       ),
@@ -204,11 +201,22 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     final releases = state.visibleReleases;
     return Column(
       children: [
+        AutoRetryFailed(animeTitle: widget.anime.title),
         _Header(
           anime: widget.anime,
           detail: detail,
           audioVariants: state.availableAudio,
         ),
+        if (!_selecting)
+          _BatchActionsBar(
+            audio: preferredAudio(
+              ref.read(configControllerProvider).valueOrNull?.audio ??
+                  AudioVariant.sub,
+              state.availableAudio.toSet(),
+            ),
+            onAll: _startAll,
+            onRange: _startRange,
+          ),
         _OrderBar(
           ascending: state.ascending,
           episodeCount: releases.length,
@@ -252,6 +260,258 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Future<void> _startAll() async {
+    final state = _state();
+    final available = state.availableAudio.toSet();
+    final configured =
+        ref.read(configControllerProvider).valueOrNull?.audio ??
+        AudioVariant.sub;
+    await _loadAllThenQueue(
+      context,
+      ref,
+      state.detail?.releases ?? const <AnimeRelease>[],
+      available,
+      preferredAudio(configured, available),
+    );
+  }
+
+  Future<void> _startRange() async {
+    final state = _state();
+    await _showRangeDialog(
+      context,
+      ref,
+      state.detail?.releases ?? const <AnimeRelease>[],
+      state.availableAudio.toSet(),
+    );
+  }
+
+  Future<void> _loadAllThenQueue(
+    BuildContext context,
+    WidgetRef ref,
+    List<AnimeRelease> loaded,
+    Set<AudioVariant> available,
+    AudioVariant audio,
+  ) async {
+    // Load every page before queuing so a batch never misses releases that
+    // have not been fetched yet.
+    var all = loaded;
+    final controller = ref.read(
+      animeDetailControllerProvider((
+        sessionId: widget.anime.sessionId,
+        titleHint: widget.anime.title,
+      )).notifier,
+    );
+    while (true) {
+      final state = ref.read(
+        animeDetailControllerProvider((
+          sessionId: widget.anime.sessionId,
+          titleHint: widget.anime.title,
+        )),
+      );
+      final detail = state.detail;
+      if (detail == null || !detail.hasMorePages) break;
+      await controller.loadMore();
+      final updated = ref.read(
+        animeDetailControllerProvider((
+          sessionId: widget.anime.sessionId,
+          titleHint: widget.anime.title,
+        )),
+      );
+      final newReleases = updated.detail?.releases;
+      if (newReleases == null || newReleases.length == all.length) break;
+      all = newReleases;
+    }
+    if (!context.mounted) return;
+    await _queueMany(
+      context,
+      ref,
+      oneReleasePerEpisode(all, audio, available),
+    );
+  }
+
+  Future<void> _queueMany(
+    BuildContext context,
+    WidgetRef ref,
+    List<AnimeRelease> releases,
+  ) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (releases.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('No matching episodes loaded')),
+      );
+      return;
+    }
+    try {
+      final repository = await ref.read(downloadRepositoryProvider.future);
+      final outcomes = await repository.enqueueMany(widget.anime, releases);
+      var queued = 0;
+      var present = 0;
+      var reactivated = 0;
+      for (final outcome in outcomes) {
+        switch (outcome.status) {
+          case EnqueueStatus.queued:
+            queued++;
+          case EnqueueStatus.alreadyPresent:
+            present++;
+          case EnqueueStatus.reactivated:
+            reactivated++;
+        }
+      }
+      final paused = outcomes.any(
+        (outcome) => outcome.task.state == TaskState.paused,
+      );
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '${describeEnqueueOutcome(queued, present, reactivated)}'
+            '${paused ? ' \u00b7 downloads paused' : ''}',
+          ),
+        ),
+      );
+    } on AppException catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Queue failed: ${error.message}')),
+      );
+    }
+  }
+
+  Future<void> _showRangeDialog(
+    BuildContext context,
+    WidgetRef ref,
+    List<AnimeRelease> releases,
+    Set<AudioVariant> available,
+  ) async {
+    if (releases.isEmpty) return;
+    final numbers = releases.map((release) => release.number).toSet().toList()
+      ..sort();
+    final fromController = TextEditingController(text: '${numbers.first}');
+    final toController = TextEditingController(text: '${numbers.last}');
+    final offered = [
+      for (final variant in const [AudioVariant.sub, AudioVariant.dub])
+        if (available.contains(variant)) variant,
+    ];
+    final variants = offered.isEmpty
+        ? const [AudioVariant.sub, AudioVariant.dub]
+        : offered;
+    final configured =
+        ref.read(configControllerProvider).valueOrNull?.audio ??
+        AudioVariant.sub;
+    var audio = preferredAudio(configured, available);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setState) => AlertDialog(
+          title: const Text('Download range'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('range-from'),
+                      controller: fromController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'From'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('range-to'),
+                      controller: toController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'To'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  for (final variant in variants)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(variant.label.toUpperCase()),
+                        selected: audio == variant,
+                        onSelected: (_) => setState(() => audio = variant),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('range-confirm'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Queue'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+
+    final from = int.tryParse(fromController.text.trim());
+    final to = int.tryParse(toController.text.trim());
+    if (from == null || to == null) return;
+    final low = from <= to ? from : to;
+    final high = from <= to ? to : from;
+    final selected = oneReleasePerEpisode(releases, audio, available)
+        .where((release) => release.number >= low && release.number <= high)
+        .toList();
+    if (!context.mounted) return;
+    await _queueMany(context, ref, selected);
+  }
+}
+
+class _BatchActionsBar extends StatelessWidget {
+  const _BatchActionsBar({
+    required this.audio,
+    required this.onAll,
+    required this.onRange,
+  });
+
+  final AudioVariant audio;
+  final VoidCallback onAll;
+  final VoidCallback onRange;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: FilledButton.icon(
+              key: const ValueKey('batch-download-all-button'),
+              onPressed: onAll,
+              icon: const Icon(Icons.download),
+              label: Text('Download all (${audio.label.toUpperCase()})'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const ValueKey('batch-download-range-button'),
+              onPressed: onRange,
+              icon: const Icon(Icons.format_list_numbered),
+              label: const Text('Range'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -691,6 +951,8 @@ Future<void> _enqueueEpisode(
       SnackBar(content: Text('Queue failed: ${error.message}')),
     );
   }
+
+
 }
 
 class _DownloadAction extends ConsumerWidget {
@@ -791,234 +1053,5 @@ class _DownloadAction extends ConsumerWidget {
         SnackBar(content: Text('Pause failed: ${error.message}')),
       );
     }
-  }
-}
-
-enum _BatchAction { all, range }
-
-class _BatchDownloadMenu extends ConsumerWidget {
-  const _BatchDownloadMenu({
-    required this.anime,
-    required this.detail,
-    required this.availableAudio,
-  });
-
-  final Anime anime;
-  final AnimeDetail? detail;
-  final Set<AudioVariant> availableAudio;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final releases = detail?.releases ?? const <AnimeRelease>[];
-    final configured =
-        ref.read(configControllerProvider).valueOrNull?.audio ??
-        AudioVariant.sub;
-    final audio = preferredAudio(configured, availableAudio);
-    return PopupMenuButton<_BatchAction>(
-      key: const ValueKey('batch-download-menu'),
-      tooltip: 'Batch download',
-      onSelected: (action) {
-        switch (action) {
-          case _BatchAction.all:
-            _loadAllThenQueue(context, ref, releases, audio);
-          case _BatchAction.range:
-            _showRangeDialog(context, ref, releases);
-        }
-      },
-      itemBuilder: (context) => [
-        PopupMenuItem(
-          value: _BatchAction.all,
-          child: Text('Download all (${audio.label.toUpperCase()})'),
-        ),
-        const PopupMenuItem(
-          value: _BatchAction.range,
-          child: Text('Download range\u2026'),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _loadAllThenQueue(
-    BuildContext context,
-    WidgetRef ref,
-    List<AnimeRelease> loaded,
-    AudioVariant audio,
-  ) async {
-    // Load all pages before queuing so batch download doesn't miss episodes
-    // that haven't been fetched yet (audit finding).
-    var all = loaded;
-    final controller = ref.read(
-      animeDetailControllerProvider((
-        sessionId: anime.sessionId,
-        titleHint: anime.title,
-      )).notifier,
-    );
-    while (true) {
-      final state = ref.read(
-        animeDetailControllerProvider((
-          sessionId: anime.sessionId,
-          titleHint: anime.title,
-        )),
-      );
-      final detail = state.detail;
-      if (detail == null || !detail.hasMorePages) break;
-      await controller.loadMore();
-      final updated = ref.read(
-        animeDetailControllerProvider((
-          sessionId: anime.sessionId,
-          titleHint: anime.title,
-        )),
-      );
-      final newReleases = updated.detail?.releases;
-      if (newReleases == null || newReleases.length == all.length) break;
-      all = newReleases;
-    }
-    if (!context.mounted) return;
-    await _queueMany(
-      context,
-      ref,
-      oneReleasePerEpisode(all, audio, availableAudio),
-    );
-  }
-
-  Future<void> _queueMany(
-    BuildContext context,
-    WidgetRef ref,
-    List<AnimeRelease> releases,
-  ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    if (releases.isEmpty) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('No matching episodes loaded')),
-      );
-      return;
-    }
-    try {
-      final repository = await ref.read(downloadRepositoryProvider.future);
-      final outcomes = await repository.enqueueMany(anime, releases);
-      var queued = 0;
-      var present = 0;
-      var reactivated = 0;
-      for (final outcome in outcomes) {
-        switch (outcome.status) {
-          case EnqueueStatus.queued:
-            queued++;
-          case EnqueueStatus.alreadyPresent:
-            present++;
-          case EnqueueStatus.reactivated:
-            reactivated++;
-        }
-      }
-      final paused = outcomes.any(
-        (outcome) => outcome.task.state == TaskState.paused,
-      );
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            '${describeEnqueueOutcome(queued, present, reactivated)}'
-            '${paused ? ' \u00b7 downloads paused' : ''}',
-          ),
-        ),
-      );
-    } on AppException catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Queue failed: ${error.message}')),
-      );
-    }
-  }
-
-  Future<void> _showRangeDialog(
-    BuildContext context,
-    WidgetRef ref,
-    List<AnimeRelease> releases,
-  ) async {
-    if (releases.isEmpty) return;
-    final numbers = releases.map((release) => release.number).toSet().toList()
-      ..sort();
-    final fromController = TextEditingController(text: '${numbers.first}');
-    final toController = TextEditingController(text: '${numbers.last}');
-    final offered = [
-      for (final variant in const [AudioVariant.sub, AudioVariant.dub])
-        if (availableAudio.contains(variant)) variant,
-    ];
-    final variants = offered.isEmpty
-        ? const [AudioVariant.sub, AudioVariant.dub]
-        : offered;
-    final configured =
-        ref.read(configControllerProvider).valueOrNull?.audio ??
-        AudioVariant.sub;
-    var audio = preferredAudio(configured, availableAudio);
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setState) => AlertDialog(
-          title: const Text('Download range'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('range-from'),
-                      controller: fromController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'From'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('range-to'),
-                      controller: toController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'To'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  for (final variant in variants)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(variant.label.toUpperCase()),
-                        selected: audio == variant,
-                        onSelected: (_) => setState(() => audio = variant),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              key: const ValueKey('range-confirm'),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Queue'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (confirmed != true) return;
-
-    final from = int.tryParse(fromController.text.trim());
-    final to = int.tryParse(toController.text.trim());
-    if (from == null || to == null) return;
-    final low = from <= to ? from : to;
-    final high = from <= to ? to : from;
-    final selected = oneReleasePerEpisode(releases, audio, availableAudio)
-        .where((release) => release.number >= low && release.number <= high)
-        .toList();
-    if (!context.mounted) return;
-    await _queueMany(context, ref, selected);
   }
 }

@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/repositories/download_repository.dart';
 import '../../domain/models/download_series_group.dart';
 import '../../domain/models/download_task.dart';
+import '../../domain/title_key.dart';
 import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/auto_retry_failed.dart';
 import '../widgets/task_helpers.dart';
 
 /// Local-only series detail page for downloads. Shows episodes from the
@@ -22,8 +24,11 @@ class DownloadSeriesScreen extends ConsumerWidget {
     final downloads = ref.watch(downloadsProvider);
     final tasks = downloads.valueOrNull ?? const <DownloadTask>[];
     // Re-lookup by animeSessionId so live updates replace the stale snapshot.
+    final groupTitleKey = normalizeTitleKey(group.title);
     final current = groupDownloadsBySeries(
-      tasks.where((t) => t.animeSessionId == group.animeSessionId),
+      tasks.where(
+        (t) => normalizeTitleKey(t.animeTitle) == groupTitleKey,
+      ),
     );
     final live = current.isNotEmpty ? current.first : group;
     final episodes = live.tasks.toList()
@@ -102,6 +107,7 @@ class DownloadSeriesScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
+          AutoRetryFailed(animeTitle: live.title),
           _Header(group: live),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),

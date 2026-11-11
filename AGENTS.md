@@ -21,6 +21,15 @@ through `docs/P6_5_EVIDENCE.md`. Spec 6.5, 8.2, 8.4, 9.2 and 11.2 carry the
 2026-11-03 amendments; 8.4 also carries the external-player and P4-descoping
 amendments.
 
+The 2026-11-11 v1.1.2 fix round is on branch `fix/pbm-1.1.2-downloads-ux`:
+stable library dedupe across AnimePahe session rotation, owner-safe MediaStore
+publishing (no overwrite), page-level auto-retry, visible Download all/Range
+buttons with the old three-dot batch menu removed, recent searches, search
+loading/error polish and a structured README with fresh screenshots. Evidence:
+`docs/V1_1_2_FIX_EVIDENCE.md`. It is committed locally only; no push, tag or
+release is authorized until the user reviews it. Spec 6.5, 9.2 and 11.2 carry
+the 2026-11-11 amendments.
+
 ## Non-negotiables
 
 - **Analyzer loop.** Run `flutter analyze` after every few files. Zero issues
