@@ -14,7 +14,7 @@
   ·
   <a href="spec_flutter_pahebatcher.md">Specification</a>
   ·
-  <a href="docs/V1_1_1_FIX_EVIDENCE.md">1.1.1 evidence</a>
+  <a href="docs/V1_2_0_FIX_EVIDENCE.md">latest evidence</a>
 </p>
 
 ---
@@ -28,7 +28,10 @@
 | **Resume** | Interrupted downloads continue from the last verified segment, never from zero. |
 | **Queue control** | Pause all, resume all, retry failed; the pause survives a restart. |
 | **No accidental re-downloads** | Dedupe follows the series, not AnimePahe's rotating session ID, and checks the public Downloads folder before starting. |
-| **Streaming** | Tokenized loopback HLS proxy → mpv. The proxy applies backpressure so a slow player cannot freeze it. |
+| **Streaming** | Tokenized loopback HLS proxy → mpv. Backpressured writes, automatic re-resolve when a CDN token expires, and a Stop control. |
+| **Watchlist check** | Check now re-scans saved series, queues only missing episodes, remembers deletions, and never re-downloads a file that is already present. |
+| **Browser check up front** | On first launch the app offers to solve the Cloudflare check (or enter a cookie manually). Skip it and use offline features; core actions re-offer it. |
+| **Posters** | Series posters are read from the downloaded `poster.jpg` beside the episodes; tap the detail-page poster to expand it. |
 
 Download the latest APK from
 [GitHub releases](https://github.com/smolfiddle/pahebatcher_mobile/releases/latest).
@@ -36,6 +39,10 @@ Download the latest APK from
 ---
 
 ## Screenshots
+
+Captured on v1.1.2; the layouts below are unchanged in v1.2.0. The startup
+browser-check gate, stream Stop banner and watchlist Check now controls are
+new in v1.2.0 and not shown here yet.
 
 <table>
   <tr>
@@ -272,8 +279,9 @@ build and an IDE are open. Stop daemons when switching variants:
   catalog.
 - **Changing the download location** requires an app restart (the engine is
   built once at launch).
-- **Watchlist reconciliation** is descoped: no automatic new-episode checks or
-  auto-download. The watchlist is a manual bookmark list with relinking.
+- **Watchlist check is foreground-only**: no background scheduling (the WebView
+  transport needs a live UI isolate). New-episode badges are not in V1.
+  Auto-download defaults to off; enable it per entry for stale checks.
 - **Release signing** is not configured; current APKs use debug signing.
 
 ---
@@ -283,8 +291,10 @@ build and an IDE are open. Stop daemons when switching variants:
 | Document | Description |
 | :--- | :--- |
 | [spec_flutter_pahebatcher.md](spec_flutter_pahebatcher.md) | Source of truth, with dated amendments |
-| [docs/V1_1_1_FIX_EVIDENCE.md](docs/V1_1_1_FIX_EVIDENCE.md) | 1.1.1 download/audio/stream evidence |
+| [docs/V1_2_0_FIX_EVIDENCE.md](docs/V1_2_0_FIX_EVIDENCE.md) | Latest: ownership, stream recovery, watchlist check and UX evidence |
 | [docs/V1_1_2_FIX_EVIDENCE.md](docs/V1_1_2_FIX_EVIDENCE.md) | Dedupe, auto-retry and search evidence |
+| [docs/V1_1_1_FIX_EVIDENCE.md](docs/V1_1_1_FIX_EVIDENCE.md) | 1.1.1 download/audio/stream evidence |
+| [docs/specs/watchlist_check_port.md](docs/specs/watchlist_check_port.md) | Approved watchlist Check now port spec |
 | [docs/evidence/](docs/evidence/) | Device screenshots and raw task evidence |
 | [docs/DOWNLOAD_RELIABILITY_EVIDENCE.md](docs/DOWNLOAD_RELIABILITY_EVIDENCE.md) | Reliability decisions and tests |
 | [AGENTS.md](AGENTS.md) | Agent rules and stage history |

@@ -9,6 +9,7 @@ import 'package:pahebatcher/data/repositories/watchlist_repository.dart';
 import 'package:pahebatcher/domain/models/app_config.dart';
 import 'package:pahebatcher/domain/models/download_task.dart';
 import 'package:pahebatcher/domain/models/watchlist_entry.dart';
+import 'package:pahebatcher/presentation/providers/clearance_gate_providers.dart';
 import 'package:pahebatcher/presentation/providers/config_providers.dart';
 import 'package:pahebatcher/presentation/providers/download_providers.dart';
 import 'package:pahebatcher/presentation/providers/watchlist_providers.dart';
@@ -59,6 +60,9 @@ void main() {
             downloadsProvider.overrideWith(
               (ref) => Stream.value(const <DownloadTask>[]),
             ),
+            // The startup Cloudflare gate is a separate flow; these shell
+            // tests assume it was dismissed (no live secure storage).
+            clearanceGateProvider.overrideWith((ref) => true),
           ],
           child: const PaheBatcherApp(),
         ),

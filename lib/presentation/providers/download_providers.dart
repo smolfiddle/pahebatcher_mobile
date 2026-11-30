@@ -96,13 +96,37 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
   );
 
   final service = ref.watch(downloadNotificationServiceProvider);
+  DownloadNotificationService.onAction = (action) async {
+    switch (action) {
+      case DownloadNotificationAction.pauseAll:
+        await repository.pauseAll();
+      case DownloadNotificationAction.resumeAll:
+        await repository.resumeAll();
+      case DownloadNotificationAction.stop:
+        await repository.pauseAll();
+    }
+  };
 
   // Service lifetime follows runnable work (decision D6, defect D-14): a
   // queue of only paused/failed/completed tasks must not hold the
   // foreground service. One owner only: this subscription.
   var serviceRunning = false;
   var lastNotificationText = '';
+  final completedIds = <String>{};
   final subscription = repository.watchTasks().listen((tasks) {
+    for (final task in tasks) {
+      if (task.state == TaskState.completed && completedIds.add(task.taskId)) {
+        unawaited(
+          DownloadNotificationService.showCompletion(
+            'Download complete',
+            'E${task.episodeNumber.toString().padLeft(3, '0')} '
+            '${task.animeTitle}',
+          ),
+        );
+      } else if (task.state != TaskState.completed) {
+        completedIds.remove(task.taskId);
+      }
+    }
     final runnable = tasks.any((task) => task.isRunnable);
     final text = DownloadNotificationService.describe(tasks);
     if (!runnable) {
@@ -122,6 +146,7 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
     unawaited(service.ensureRunning(text));
   });
   ref.onDispose(() {
+    DownloadNotificationService.onAction = null;
     unawaited(subscription.cancel());
     unawaited(service.stop());
     unawaited(repository.dispose());

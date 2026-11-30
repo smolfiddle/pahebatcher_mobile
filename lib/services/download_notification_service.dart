@@ -1,8 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import '../domain/models/download_task.dart';
+
+/// Notification action identifiers (FR-10.2).
+class DownloadNotificationAction {
+  static const pauseAll = 'pause_all';
+  static const resumeAll = 'resume_all';
+  static const stop = 'stop';
+}
 
 /// Entry point for the task isolate; the handler is intentionally a no-op
 /// (spec 8.3 amendment): the service exists to keep the process prioritized
@@ -18,6 +26,13 @@ class _KeepAliveTaskHandler extends TaskHandler {
 
   @override
   void onRepeatEvent(DateTime timestamp) {}
+
+  @override
+  void onNotificationButtonPressed(String id) {
+    // The service isolate cannot call the repository; forward to the UI
+    // isolate where DownloadNotificationService owns the action handlers.
+    FlutterForegroundTask.sendDataToMain(id);
+  }
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
@@ -47,7 +62,30 @@ class DownloadNotificationService {
     return result;
   }
 
+  static const MethodChannel _channel = MethodChannel('pahebatcher/player');
+
+  /// Shows a standalone dismissible completion notification (FR-10.3).
+  static Future<void> showCompletion(String title, String body) async {
+    try {
+      await _channel.invokeMethod<bool>('showCompletion', {
+        'title': title,
+        'body': body,
+      });
+    } on PlatformException {
+      // Notification is best-effort; the download itself already succeeded.
+    } on MissingPluginException {
+      // Non-Android test host.
+    }
+  }
+
+  /// Set by the repository provider so notification actions can control the
+  /// queue without holding a reference to the widget tree.
+  static Future<void> Function(String action)? onAction;
+
   static void init() {
+    FlutterForegroundTask.addTaskDataCallback((data) {
+      if (data is String) unawaited(onAction?.call(data));
+    });
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'pahebatcher_downloads',
@@ -88,6 +126,14 @@ class DownloadNotificationService {
         notificationTitle: 'PaheBatcher downloads',
         notificationText: text,
         callback: downloadServiceStartCallback,
+        notificationButtons: const [
+          NotificationButton(id: DownloadNotificationAction.pauseAll, text: 'Pause'),
+          NotificationButton(
+            id: DownloadNotificationAction.resumeAll,
+            text: 'Resume',
+          ),
+          NotificationButton(id: DownloadNotificationAction.stop, text: 'Stop'),
+        ],
       );
       if (result is ServiceRequestFailure) {
         _lastUpdate = null;

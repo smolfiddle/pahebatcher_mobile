@@ -59,10 +59,11 @@ class DownloadDestination {
     }
   }
 
-  Future<bool> deletePublished(Uri uri) async {
+  Future<bool> deletePublished(Uri uri, {String? owner}) async {
     try {
       final deleted = await _channel.invokeMethod<bool>('deleteDownload', {
         'uri': uri.toString(),
+        'owner': owner,
       });
       return deleted ?? false;
     } on PlatformException {

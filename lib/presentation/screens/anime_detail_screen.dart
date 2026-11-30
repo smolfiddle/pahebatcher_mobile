@@ -540,7 +540,11 @@ class _Header extends StatelessWidget {
             child: SizedBox(
               width: 88,
               height: 124,
-              child: AnimePoster(url: anime.posterUrl, title: anime.title),
+              child: AnimePoster(
+                url: anime.posterUrl,
+                title: anime.title,
+                expanded: true,
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -834,17 +838,17 @@ class _ReleaseTile extends ConsumerWidget {
             release.copyWith(audio: config?.audio ?? AudioVariant.sub),
             quality: quality,
           );
-      final proxy = ref.read(hlsProxyProvider);
-      final local = await proxy.start(stream);
-      if (!context.mounted) {
-        await proxy.stop();
-        return;
-      }
+      final session = ref.read(streamSessionProvider);
+      final local = await session.start(
+        release.copyWith(audio: stream.audio),
+        quality,
+      );
+      if (!context.mounted) return;
       final result = await ref
           .read(externalPlayerProvider)
           .openStream(local.toString());
       if (!result.ok) {
-        await proxy.stop();
+        await session.stop();
         if (context.mounted) {
           messenger.showSnackBar(
             SnackBar(

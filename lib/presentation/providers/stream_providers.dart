@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/errors.dart';
+import '../../domain/models/stream_info.dart';
 import '../../services/hls_proxy.dart';
 import '../../services/stream_keep_alive.dart';
+import '../../services/stream_session.dart';
 import 'network_providers.dart';
 
 /// One loopback HLS proxy for the app. It is deliberately not auto-disposed:
@@ -34,4 +36,20 @@ final hlsProxyProvider = Provider<HlsProxyServer>((ref) {
   );
   ref.onDispose(() => unawaited(proxy.stop()));
   return proxy;
+});
+
+/// Owns the one active external-player stream: start/stop/replace, CDN
+/// re-resolve, and the state watched by the in-app stream banner.
+final streamSessionProvider = Provider<StreamSession>((ref) {
+  final session = StreamSession(
+    proxy: ref.watch(hlsProxyProvider),
+    repository: ref.watch(animePaheRepositoryProvider),
+  );
+  ref.onDispose(() => unawaited(session.dispose()));
+  return session;
+});
+
+/// Active stream state for the in-app banner.
+final activeStreamProvider = StreamProvider<StreamInfo?>((ref) {
+  return ref.watch(streamSessionProvider).watch();
 });

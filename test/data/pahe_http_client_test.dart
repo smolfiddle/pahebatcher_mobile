@@ -344,4 +344,20 @@ void main() {
     await client.getJson(Uri.parse('https://cdn.example.com/data.json'));
     expect(slept, [const Duration(seconds: 30)]);
   });
+
+  test('does not send the clearance cookie to a non-site host', () async {
+    final adapter = FakeAdapter(
+      (options) async => ResponseBody.fromString('{}', 200),
+    );
+    final dio = Dio()..httpClientAdapter = adapter;
+    final client = PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      retry: const RetryPolicy(attempts: 1, baseDelay: Duration.zero),
+    );
+
+    await client.getJson(Uri.parse('https://other.example.com/data.json'));
+
+    expect(adapter.requests.single.headers['Cookie'], isNull);
+  });
 }

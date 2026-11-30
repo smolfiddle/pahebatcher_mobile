@@ -24,18 +24,29 @@ class WatchlistRepository {
     return File(p.join(directory.path, fileName));
   }
 
+  static const int currentSchemaVersion = 2;
+
   Future<List<WatchlistEntry>> load() async {
     final file = await watchlistFile();
     if (!await file.exists()) return const [];
 
     try {
       final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! List) {
-        log?.call('Watchlist root was not a JSON array, using empty list');
+      // v1 was a bare array; v2 is an envelope with schemaVersion + entries.
+      final values = switch (decoded) {
+        final List list => list,
+        final Map<String, dynamic> envelope
+            when envelope['schemaVersion'] == 2 &&
+                envelope['entries'] is List =>
+          envelope['entries'] as List,
+        _ => null,
+      };
+      if (values == null) {
+        log?.call('Watchlist had an unknown shape, using empty list');
         return const [];
       }
       final entries = <WatchlistEntry>[];
-      for (final value in decoded) {
+      for (final value in values) {
         final entry = WatchlistEntry.fromJson(value);
         if (entry != null) entries.add(entry);
       }
@@ -51,6 +62,10 @@ class WatchlistRepository {
     // atomicWrite (P6.5 ARCH-07): the fixed-name `.tmp` here was the N22
     // torn-write race — two overlapping toggles/relinks could interleave the
     // write and rename of the same temp file.
-    await atomicWrite(file, jsonEncode(entries.map((entry) => entry.toJson()).toList()));
+    final envelope = <String, dynamic>{
+      'schemaVersion': currentSchemaVersion,
+      'entries': entries.map((entry) => entry.toJson()).toList(),
+    };
+    await atomicWrite(file, jsonEncode(envelope));
   }
 }

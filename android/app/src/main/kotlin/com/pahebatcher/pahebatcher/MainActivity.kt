@@ -1,6 +1,8 @@
 package com.pahebatcher.pahebatcher
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.ContentUris
@@ -10,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -50,7 +53,16 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("displayName"),
                         result,
                     )
-                    "deleteDownload" -> deleteDownload(call.argument<String>("uri"), result)
+                    "deleteDownload" -> deleteDownload(
+                        call.argument<String>("uri"),
+                        call.argument<String>("owner"),
+                        result,
+                    )
+                    "showCompletion" -> showCompletion(
+                        call.argument<String>("title"),
+                        call.argument<String>("body"),
+                        result,
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -70,6 +82,42 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         executor.shutdown()
         super.onDestroy()
+    }
+
+    /** Standalone dismissible completion notification (FR-10.3). */
+    private fun showCompletion(
+        title: String?,
+        body: String?,
+        result: MethodChannel.Result,
+    ) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                result.success(false)
+                return
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    "pahebatcher_completions",
+                    "Completed downloads",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                )
+                manager.createNotificationChannel(channel)
+            }
+            val notification = NotificationCompat.Builder(this, "pahebatcher_completions")
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle(title ?: "Download complete")
+                .setContentText(body ?: "Episode saved")
+                .setAutoCancel(true)
+                .build()
+            manager.notify(System.currentTimeMillis().toInt(), notification)
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("notification_failed", error.message, null)
+        }
     }
 
     private fun startStreamService(title: String?, result: MethodChannel.Result) {
@@ -338,12 +386,14 @@ class MainActivity : FlutterActivity() {
                         // with a fresh session must reuse the existing episode.
                         return ContentUris.withAppendedId(collection, existing.id)
                     }
-                    // Same task retrying: replace it and remove legacy copies.
+                    // Same task retrying: replace only the entry this task
+                    // owns. A "(1)" copy owned by another task must survive.
                     deleteMediaEntries(
                         collection,
                         "${MediaStore.Downloads.RELATIVE_PATH}=? AND " +
-                            "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?",
-                        arrayOf(storedPath, "${source.name}%"),
+                            "${MediaStore.Downloads.DISPLAY_NAME}=? AND " +
+                            "${MediaStore.Downloads.TITLE}=?",
+                        arrayOf(storedPath, source.name, owner),
                     )
                 }
             }
@@ -390,14 +440,35 @@ class MainActivity : FlutterActivity() {
             .take(120)
     }
 
-    private fun deleteDownload(location: String?, result: MethodChannel.Result) {
+    private fun deleteDownload(
+        location: String?,
+        owner: String?,
+        result: MethodChannel.Result,
+    ) {
         if (location == null) {
             result.error("bad_args", "Missing file location", null)
             return
         }
         val uri = Uri.parse(location)
         try {
-            val deleted = if (uri.scheme == "content") {
+            val deleted = if (uri.scheme == "content" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // A borrowed reference points at a file owned by another task.
+                // Never delete it, even if the caller asks (2026-12-01 fix).
+                if (owner == null) {
+                    false
+                } else {
+                    val projection = arrayOf(MediaStore.Downloads.TITLE)
+                    val actualOwner = contentResolver.query(uri, projection, null, null, null)
+                        ?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                    if (actualOwner == null || actualOwner != owner) {
+                        false
+                    } else {
+                        contentResolver.delete(uri, null, null) > 0
+                    }
+                }
+            } else if (uri.scheme == "content") {
                 contentResolver.delete(uri, null, null) > 0
             } else {
                 val file = File(uri.path ?: "")

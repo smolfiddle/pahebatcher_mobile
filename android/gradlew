@@ -1,0 +1,23 @@
+#!/usr/bin/env sh
+
+# Gradle start-up script for the Android project.
+# Resolves java from JAVA_HOME or PATH and launches the checked-in wrapper JAR.
+
+set -e
+
+APP_HOME=$(cd "$(dirname "$0")" && pwd)
+CLASSPATH="$APP_HOME/gradle/wrapper/gradle-wrapper.jar"
+
+if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+  JAVACMD="$JAVA_HOME/bin/java"
+else
+  JAVACMD=$(command -v java || true)
+fi
+if [ -z "$JAVACMD" ]; then
+  echo "ERROR: JAVA_HOME is not set and java was not found on PATH." >&2
+  exit 1
+fi
+
+exec "$JAVACMD" -classpath "$CLASSPATH" \
+  -Dorg.gradle.appname=gradlew \
+  org.gradle.wrapper.GradleWrapperMain "$@"

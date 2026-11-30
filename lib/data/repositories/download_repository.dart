@@ -63,8 +63,9 @@ abstract class DownloadRepository {
   /// Re-queues every failed task with a fresh auto-retry budget.
   Future<void> retryFailed();
 
-  /// Scoped variants used by the series screen. Resuming or retrying releases
-  /// the queue hold so the selected work actually starts.
+  /// Scoped variants used by the series screen. A scoped retry must NOT
+  /// release a queue-wide manual pause (2026-12-01 fix): only the explicit
+  /// Resume all action releases the hold.
   Future<void> pauseMany(Iterable<String> taskIds);
 
   Future<void> resumeMany(Iterable<String> taskIds);
@@ -123,6 +124,11 @@ typedef FindPublished =
       required String displayName,
     });
 
+/// Deletes a published entry. When [owner] is supplied the native layer
+/// refuses to delete an entry owned by a different task (2026-12-01 fix).
+typedef DeletePublished =
+    Future<bool> Function(Uri uri, {String? owner});
+
 /// Outcome of one [DownloadRepository.enqueue] call (decision D2, defect D-18).
 enum EnqueueStatus {
   /// A new task was created and queued.
@@ -175,7 +181,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     PublishFile? publish,
     FindPublished? findPublished,
     Future<Uint8List?> Function(String url)? posterBytes,
-    Future<bool> Function(Uri uri)? deletePublished,
+    DeletePublished? deletePublished,
     Future<void> Function(Duration)? sleep,
     Random? random,
     DateTime Function()? clock,
@@ -209,7 +215,7 @@ class DefaultDownloadRepository implements DownloadRepository {
   final PublishFile? _publish;
   final FindPublished? _findPublished;
   final Future<Uint8List?> Function(String url)? _posterBytes;
-  final Future<bool> Function(Uri uri) _deletePublished;
+  final DeletePublished _deletePublished;
   final Future<void> Function(Duration) _sleep;
   final Random _random;
   final DateTime Function() _clock;
@@ -476,6 +482,10 @@ class DefaultDownloadRepository implements DownloadRepository {
             failedSegments: 0,
             queueSequence: ++_nextSequence,
             clearError: true,
+            // The file was published by another task (or an older build).
+            // Mark the reference as borrowed so deleting this task cannot
+            // delete the shared file (2026-12-01 owner-safety fix).
+            borrowedOutput: true,
             updatedAt: _clock(),
           );
           _tasks[existingFile.taskId] = existingFile;
@@ -553,7 +563,6 @@ class DefaultDownloadRepository implements DownloadRepository {
         .map((task) => task.taskId);
     final changed = _retryTasks(ids);
     if (!changed) return;
-    _queuePaused = false;
     await _persist();
     _emit();
     schedule();
@@ -582,7 +591,8 @@ class DefaultDownloadRepository implements DownloadRepository {
   Future<void> retryMany(Iterable<String> taskIds) async {
     final changed = _retryTasks(taskIds);
     if (!changed) return;
-    _queuePaused = false;
+    // Retry is recovery, not an explicit resume: a queue-wide pause stays in
+    // force. Tasks are re-queued paused by _retryTasks while held.
     await _persist();
     _emit();
     schedule();
@@ -668,12 +678,14 @@ class DefaultDownloadRepository implements DownloadRepository {
         taskId,
         () => _Runtime(settings: _settings()),
       );
-      runtime.paused = false;
+      // A retry while the queue is held re-queues as paused: it must not
+      // release the global hold or start work behind the user's back.
+      runtime.paused = _queuePaused;
       runtime.cancelled = false;
       runtime.resolved = null;
       runtime.resolving = null;
       _tasks[taskId] = task.copyWith(
-        state: TaskState.queued,
+        state: _queuePaused ? TaskState.paused : TaskState.queued,
         clearError: true,
         resetAutoRetries: true,
         updatedAt: _clock(),
@@ -708,7 +720,11 @@ class DefaultDownloadRepository implements DownloadRepository {
       final output = task.outputPath;
       if (output != null) {
         if (output.scheme == 'content') {
-          await _deletePublished(output);
+          // A borrowed URI points at a file owned by another task. Never
+          // delete it: only the owning task may remove its published output.
+          if (!task.borrowedOutput) {
+            await _deletePublished(output, owner: task.taskId);
+          }
         } else {
           try {
             final file = File(output.toFilePath());
@@ -1437,7 +1453,7 @@ class DefaultDownloadRepository implements DownloadRepository {
         // A cancel/delete during publish must not leave a public copy the
         // task does not own. Best-effort rollback.
         if (published != null) {
-          await _deletePublished(published);
+          await _deletePublished(published, owner: task.taskId);
         }
         return null;
       }

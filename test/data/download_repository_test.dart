@@ -226,6 +226,7 @@ void main() {
     bool keepTemp = false,
     PublishFile? publish,
     FindPublished? findPublished,
+    DeletePublished? deletePublished,
     Future<Uint8List?> Function(String url)? posterBytes,
     TaskRegistry? registry,
     Future<void> Function(Duration)? sleepOverride,
@@ -247,6 +248,7 @@ void main() {
       remux: (ts) async => ts,
       publish: publish,
       findPublished: findPublished,
+      deletePublished: deletePublished,
       posterBytes: posterBytes,
       sleep: sleepOverride ?? (_) async {},
     );
@@ -361,6 +363,65 @@ void main() {
     expect(outcome.task.outputPath, existing);
     expect(outcome.task.totalSegments, 1);
     expect(outcome.task.completedSegments, 1);
+    await repo.dispose();
+  });
+
+  test('borrowed published file is never deleted by its adopting task', () async {
+    final client = await clientFor(1);
+    final existing = Uri.parse('content://media/external_primary/downloads/99');
+    final deletes = <({Uri uri, String? owner})>[];
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      publish: (source, {
+        required folder,
+        mimeType = 'video/mp4',
+        String? owner,
+      }) async => existing,
+      findPublished: ({required folder, required displayName}) async =>
+          PublishedDownload(uri: existing, displayName: displayName),
+      deletePublished: (uri, {String? owner}) async {
+        deletes.add((uri: uri, owner: owner));
+        return true;
+      },
+    );
+
+    final outcome = await repo.enqueue(anime(), release());
+    expect(outcome.task.borrowedOutput, isTrue);
+    await repo.delete(outcome.task.taskId);
+
+    expect(deletes, isEmpty);
+    await repo.dispose();
+  });
+
+  test('owned published file is deleted with its owner', () async {
+    final client = await clientFor(1);
+    final published = Uri.parse('content://media/external_primary/downloads/7');
+    final deletes = <({Uri uri, String? owner})>[];
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      publish: (source, {
+        required folder,
+        mimeType = 'video/mp4',
+        String? owner,
+      }) async => published,
+      deletePublished: (uri, {String? owner}) async {
+        deletes.add((uri: uri, owner: owner));
+        return true;
+      },
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+    await repo.delete(task.taskId);
+
+    expect(deletes, hasLength(1));
+    expect(deletes.single.uri, published);
+    expect(deletes.single.owner, task.taskId);
     await repo.dispose();
   });
 
@@ -607,6 +668,40 @@ void main() {
       await repo.dispose();
     },
   );
+
+  test('scoped retry does not release a queue-wide pause', () async {
+    final client = await clientFor(2, failSegment: 1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final task = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.failed && t.autoRetries == 3)
+        .timeout(const Duration(seconds: 10));
+
+    // Hold the queue before retrying; another task is paused simultaneously.
+    final paused = (await repo.enqueue(anime(), release(number: 2))).task;
+    await repo.pauseAll();
+    expect(
+      repo.tasks.where((t) => t.taskId == paused.taskId).single.state,
+      TaskState.paused,
+    );
+
+    await repo.retryMany([task.taskId]);
+    expect(repo.queuePaused, isTrue);
+    expect(
+      repo.tasks.where((t) => t.taskId == task.taskId).single.state,
+      TaskState.paused,
+    );
+    expect(
+      repo.tasks.where((t) => t.taskId == paused.taskId).single.state,
+      TaskState.paused,
+    );
+    await repo.dispose();
+  });
 
   test('queue pause survives a repository restart', () async {
     final hold = Completer<void>();
@@ -1008,6 +1103,7 @@ void main() {
     final repo = buildRepo(
       client,
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      keepTemp: true,
     );
 
     // First run: download some segments.
@@ -1036,11 +1132,12 @@ void main() {
       );
     }
 
-    // Delete output so task is not completed; re-enqueue as failed.
-    // Instead, directly verify _manifestFor behavior via a fresh run.
-    // The store reset happens on next resolve; we verify the manifest was
-    // replaced with a fresh fingerprint.
-    expect(store.manifestFile.existsSync() || true, isTrue);
+    // The drifted manifest is readable and carries the stale fingerprint;
+    // the next resolve pass compares it against the fresh playlist and resets
+    // the store before reusing any segments.
+    final drifted = await store.readManifest();
+    expect(drifted.playlistHash, 'stale-hash');
+    expect(drifted.totalSegments, 3);
     await repo.dispose();
   });
 

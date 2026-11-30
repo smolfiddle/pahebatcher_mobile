@@ -59,7 +59,10 @@ class PaheHttpClient {
 
   bool _isKwikHost(String host) => kwikHostPattern.hasMatch(host);
 
-  Future<Map<String, String>> _headers({required bool attachClearance}) async {
+  Future<Map<String, String>> _headers({
+    required bool attachClearance,
+    Uri? uri,
+  }) async {
     if (!attachClearance) {
       return {'User-Agent': kDefaultUserAgent};
     }
@@ -77,7 +80,10 @@ class PaheHttpClient {
       'Sec-Fetch-Dest': 'empty',
       'Sec-Fetch-Mode': 'cors',
       'Sec-Fetch-Site': 'same-origin',
-      if (clearance != null) 'Cookie': 'cf_clearance=${clearance.cookieValue}',
+      // cf_clearance is origin-bound (C2/INV-4). Never attach it to a
+      // non-site host, including a future Dio fallback target.
+      if (clearance != null && (uri == null || _isSiteHost(uri.host)))
+        'Cookie': 'cf_clearance=${clearance.cookieValue}',
     };
   }
 
@@ -212,7 +218,10 @@ class PaheHttpClient {
     Object? lastError;
     for (var attempt = 1; attempt <= attempts; attempt++) {
       try {
-        final headers = await _headers(attachClearance: attachClearance);
+        final headers = await _headers(
+          attachClearance: attachClearance,
+          uri: uri,
+        );
         if (userAgent != null) headers['User-Agent'] = userAgent;
         if (referer != null) headers['Referer'] = referer;
         headers.addAll(extraHeaders);

@@ -82,6 +82,7 @@ class DownloadTask {
     this.playlistHash,
     this.runGeneration = 0,
     this.autoRetries = 0,
+    this.borrowedOutput = false,
   });
 
   /// Parses one persisted task. Returns null only when the identity fields
@@ -136,6 +137,9 @@ class DownloadTask {
           : null,
       runGeneration: (json['runGeneration'] as num?)?.toInt() ?? 0,
       autoRetries: (json['autoRetries'] as num?)?.toInt() ?? 0,
+      // A task that adopted an existing published file must never delete it:
+      // the file belongs to another task (2026-12-01 owner-safety fix).
+      borrowedOutput: json['borrowedOutput'] == true,
       createdAt: createdAt,
       updatedAt: updatedAt ?? createdAt,
     );
@@ -176,6 +180,10 @@ class DownloadTask {
   /// after a failure (D-range: task-level auto-retry, max 3 attempts backed
   /// by [_maxAutoRetries]). Manual requeue/resume resets it.
   final int autoRetries;
+
+  /// True when [outputPath] was adopted from an existing published file that
+  /// belongs to a different task. Such a task must never delete that file.
+  final bool borrowedOutput;
 
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -234,6 +242,7 @@ class DownloadTask {
     int? runGeneration,
     int? autoRetries,
     bool resetAutoRetries = false,
+    bool? borrowedOutput,
     DateTime? updatedAt,
     String? animeSessionId,
     String? animeTitle,
@@ -265,6 +274,7 @@ class DownloadTask {
       playlistHash: playlistHash ?? this.playlistHash,
       runGeneration: runGeneration ?? this.runGeneration,
       autoRetries: autoRetries ?? (resetAutoRetries ? 0 : this.autoRetries),
+      borrowedOutput: borrowedOutput ?? this.borrowedOutput,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -291,6 +301,7 @@ class DownloadTask {
     'playlistHash': playlistHash,
     'runGeneration': runGeneration,
     'autoRetries': autoRetries,
+    'borrowedOutput': borrowedOutput,
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
   };

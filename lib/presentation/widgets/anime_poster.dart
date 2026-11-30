@@ -5,19 +5,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/poster_providers.dart';
 
-/// Poster image backed by the WebView transport, with a text placeholder for
-/// missing or failed images.
+/// Poster image backed by the copy already in the series folder, with a
+/// WebView network fallback and a text placeholder when both fail. Tapping an
+/// expanded poster opens a full-screen viewer (2026-12-01).
 class AnimePoster extends ConsumerStatefulWidget {
   const AnimePoster({
     super.key,
     required this.url,
     required this.title,
     this.fit = BoxFit.cover,
+    this.expanded = false,
   });
 
   final String? url;
   final String title;
   final BoxFit fit;
+
+  /// When true the image is tappable and opens a full-screen viewer.
+  final bool expanded;
 
   @override
   ConsumerState<AnimePoster> createState() => _AnimePosterState();
@@ -35,15 +40,38 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
   @override
   void didUpdateWidget(AnimePoster oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
+    if (oldWidget.url != widget.url || oldWidget.title != widget.title) {
       _future = _startLoad();
     }
   }
 
-  Future<Uint8List?>? _startLoad() {
+  Future<Uint8List?> _startLoad() async {
+    final local = await ref.read(localPosterResolverProvider).read(widget.title);
+    if (local != null) return local;
     final url = widget.url;
     if (url == null || url.isEmpty) return null;
     return ref.read(posterLoaderProvider).load(url);
+  }
+
+  void _openViewer(Uint8List bytes) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: GestureDetector(
+          onTap: () => Navigator.of(dialogContext).pop(),
+          child: Center(
+            child: InteractiveViewer(
+              child: Image.memory(
+                bytes,
+                fit: BoxFit.contain,
+                semanticLabel: widget.title,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -70,7 +98,7 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes == null) return fallback;
-        return Image.memory(
+        final image = Image.memory(
           bytes,
           fit: widget.fit,
           width: double.infinity,
@@ -79,6 +107,15 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
           cacheWidth: 480,
           gaplessPlayback: true,
           errorBuilder: (context, error, stackTrace) => fallback,
+        );
+        if (!widget.expanded) return image;
+        return Semantics(
+          button: true,
+          label: 'Expand poster for ${widget.title}',
+          child: GestureDetector(
+            onTap: () => _openViewer(bytes),
+            child: image,
+          ),
         );
       },
     );

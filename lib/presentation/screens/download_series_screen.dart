@@ -8,7 +8,19 @@ import '../../domain/title_key.dart';
 import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
 import '../widgets/auto_retry_failed.dart';
+import '../widgets/error_view.dart';
 import '../widgets/task_helpers.dart';
+
+/// Whether a failure message indicates a Cloudflare/browser-check problem
+/// the user can remediate from the Downloads tab.
+bool _needsClearance(String? message) {
+  if (message == null) return false;
+  final text = message.toLowerCase();
+  return text.contains('challenge') ||
+      text.contains('browser check') ||
+      text.contains('cloudflare') ||
+      text.contains('403');
+}
 
 /// Local-only series detail page for downloads. Shows episodes from the
 /// download tasks without fetching from AnimePahe. Watches [downloadsProvider]
@@ -283,6 +295,23 @@ class _EpisodeTile extends ConsumerWidget {
                 color: theme.colorScheme.error,
               ),
             ),
+            if (_needsClearance(task.lastError)) ...[
+              const SizedBox(height: 2),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: ValueKey('solve-check-${task.taskId}'),
+                  onPressed: () async {
+                    final solved = await launchChallengeFlow(context);
+                    if (solved && context.mounted) {
+                      await _withRepository(ref, (r) => r.retryMany([task.taskId]));
+                    }
+                  },
+                  icon: const Icon(Icons.shield_outlined, size: 16),
+                  label: const Text('Solve browser check'),
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -301,7 +330,8 @@ class _EpisodeTile extends ConsumerWidget {
       TaskState.failed => IconButton(
         tooltip: 'Retry',
         icon: const Icon(Icons.refresh),
-        onPressed: () => _withRepository(ref, (r) => r.resume(task.taskId)),
+        onPressed: () =>
+            _withRepository(ref, (r) => r.retryMany([task.taskId])),
       ),
       TaskState.completed => IconButton(
         tooltip: 'Delete file',

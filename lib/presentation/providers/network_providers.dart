@@ -42,6 +42,13 @@ final clearanceBootstrapProvider = FutureProvider<void>((ref) async {
   await ref.watch(cloudflareRepositoryProvider).current();
 });
 
+/// True once the bootstrap has loaded a still-valid clearance. Watches the
+/// bootstrap so the startup gate does not flicker before secure storage read.
+final clearanceValidProvider = Provider<bool>((ref) {
+  ref.watch(clearanceBootstrapProvider);
+  return ref.watch(cloudflareRepositoryProvider).hasValidClearance;
+});
+
 final searchCacheProvider = Provider<TtlCache<String, List<Anime>>>((ref) {
   return TtlCache(
     ttl: const Duration(minutes: 15),

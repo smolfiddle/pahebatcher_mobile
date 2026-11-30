@@ -98,17 +98,16 @@ class WebViewFetchTransport implements PaheTransport {
     Uri uri, {
     CancelToken? cancelToken,
   }) async {
-    final controller = await _ensureWebView();
-    if (cancelToken?.isCancelled ?? false) {
-      throw _cancelled(uri);
-    }
-    // Exclusive navigation (v1.1.1 hang fix): a Kwik page load during a
-    // running download (retry-resolution, prefetch) must pause media
-    // admissions and drain the wave first, or it destroys the media page's
-    // JS context with segment fetches in flight. Inside the try so any
-    // failure before the finally still releases the site turn.
+    // Exclusive navigation (v1.1.1 hang fix): acquire the site turn BEFORE
+    // the first await so a media request cannot slip into the gap between
+    // _ensureWebView() and the drain and have its JS context torn down.
+    _siteWaiting = true;
+    InAppWebViewController? controller;
     try {
-      _siteWaiting = true;
+      controller = await _ensureWebView();
+      if (cancelToken?.isCancelled ?? false) {
+        throw _cancelled(uri);
+      }
       await _drainMediaWave();
       await _serializedNavigate(
         controller,
@@ -145,7 +144,7 @@ class WebViewFetchTransport implements PaheTransport {
       // End the site turn only after returning to the site origin: ending
       // it first would resume media admissions while the shared WebView is
       // still navigating (mid-wave teardown again).
-      await _returnToSite(controller);
+      if (controller != null) await _returnToSite(controller);
       _endSiteTurn();
     }
   }
@@ -348,19 +347,21 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   Future<Uint8List> _loadImage(Uri uri, {CancelToken? cancelToken}) async {
-    final controller = await _ensureWebView();
-    if (cancelToken?.isCancelled ?? false) {
-      throw _cancelled(uri);
-    }
+    // Acquire the site turn before the first await so a media request cannot
+    // be admitted into the gap before the drain begins (2026-12-01 fix).
+    _siteWaiting = true;
+    InAppWebViewController? controller;
     final completer = Completer<String>();
     _imageCompleter = completer;
     // Hold a site turn across the whole image operation (P6.5 PERF-02):
     // images navigate the shared WebView just like site fetches, so the
     // in-flight media wave must drain first (v1.1.1 hang fix — this path
-    // previously navigated regardless of running segment fetches). Inside
-    // the try so failures still release the site turn.
+    // previously navigated regardless of running segment fetches).
     try {
-      _siteWaiting = true;
+      controller = await _ensureWebView();
+      if (cancelToken?.isCancelled ?? false) {
+        throw _cancelled(uri);
+      }
       await _drainMediaWave();
       await _serializedNavigate(
         controller,
@@ -399,7 +400,7 @@ class WebViewFetchTransport implements PaheTransport {
       );
     } finally {
       _imageCompleter = null;
-      await _returnToSite(controller);
+      if (controller != null) await _returnToSite(controller);
       _endSiteTurn();
     }
   }

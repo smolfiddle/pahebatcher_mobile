@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/http/pahe_transport.dart';
+import '../../services/local_poster.dart';
 import 'network_providers.dart';
 
 /// Loads poster images through the site transport abstraction. Cloudflare
@@ -45,4 +46,8 @@ class PosterLoader {
 
 final posterLoaderProvider = Provider<PosterLoader>((ref) {
   return PosterLoader(ref.watch(siteTransportProvider));
+});
+
+final localPosterResolverProvider = Provider<LocalPosterResolver>((ref) {
+  return const LocalPosterResolver();
 });

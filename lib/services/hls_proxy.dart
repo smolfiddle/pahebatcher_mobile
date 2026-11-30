@@ -15,6 +15,10 @@ typedef HlsFetch =
       CancelToken cancelToken,
     );
 
+/// Re-resolves a stream whose CDN token expired. The proxy keeps serving the
+/// same loopback URL, so the external player does not notice the swap.
+typedef StreamResolver = Future<StreamInfo> Function();
+
 /// Serves one resolved HLS stream on loopback and proxies every request
 /// upstream with the stream's headers. External players cannot receive the
 /// AnimePahe/Kwik Referer or UA through an Android intent, so they connect to
@@ -31,6 +35,7 @@ class HlsProxyServer {
     this.checkInterval = const Duration(seconds: 30),
     this.onStarted,
     this.onStopped,
+    this.resolver,
   }) : _fetch = fetch;
 
   static final RegExp _uriAttribute = RegExp(r'''URI="([^"]+)"''');
@@ -48,6 +53,7 @@ class HlsProxyServer {
   final Duration checkInterval;
   final Future<void> Function(StreamInfo stream)? onStarted;
   final Future<void> Function()? onStopped;
+  StreamResolver? resolver;
   final Map<String, _Route> _byPath = {};
   final Map<String, String> _byUpstream = {};
   final Map<String, List<int>> _playlists = {};
@@ -62,6 +68,8 @@ class HlsProxyServer {
   DateTime? _lastRequestAt;
   bool _keepAliveActive = false;
   int _nextId = 0;
+  Future<void>? _resolving;
+  Uri? _currentUpstream;
 
   Uri? get localUri => _localUri;
 
@@ -76,6 +84,7 @@ class HlsProxyServer {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server = server;
     try {
+      _currentUpstream = stream.m3u8Url;
       final rootPath = _register(stream.m3u8Url, extension: '.m3u8');
       final body = await _loadPlaylist(stream.m3u8Url, cancel);
       _playlists[rootPath] = body;
@@ -119,6 +128,8 @@ class HlsProxyServer {
     _startedAt = null;
     _lastRequestAt = null;
     _nextId = 0;
+    _currentUpstream = null;
+    _resolving = null;
     if (server != null) {
       await server.close(force: true);
     }
@@ -183,11 +194,16 @@ class HlsProxyServer {
         return;
       }
 
-      final bytes = await _fetch(
+      var bytes = await _fetch(
         route.upstream,
         _headers,
         _cancel!,
       ).timeout(_upstreamTimeout);
+      if (_looksExpired(bytes)) {
+        // CDN token expired mid-playback (the ~60 s stop after seeking).
+        // Re-resolve once and retry the same local route so mpv keeps going.
+        bytes = await _retryWithFreshStream(route.upstream, bytes);
+      }
       await _writeBytes(request, response, bytes, route.contentType);
       await response.close();
       debugPrint('HLS proxy segment $name ${bytes.length} bytes');
@@ -252,6 +268,103 @@ class HlsProxyServer {
     }
     if (start < 0 || end < start || start >= bytes.length) return null;
     return (start: start, end: end.clamp(0, bytes.length - 1));
+  }
+
+  /// CDN expiry answers are short error/HTML bodies, never media bytes.
+  static bool _looksExpired(List<int> bytes) {
+    if (bytes.length > 4096) return false;
+    final text = String.fromCharCodes(bytes.take(1024)).toLowerCase();
+    return text.contains('attention required') ||
+        text.contains('access denied') ||
+        text.contains('token expired') ||
+        text.contains('403 forbidden') ||
+        text.contains('<html');
+  }
+
+  /// Re-resolves the stream (coalesced across concurrent segments) and retries
+  /// the failed upstream with fresh headers and a fresh CDN URL.
+  Future<Uint8List> _retryWithFreshStream(
+    Uri upstream,
+    Uint8List original,
+  ) async {
+    final resolver = this.resolver;
+    if (resolver == null || _cancel == null) return original;
+    await _refreshStream();
+    // The route's upstream may have been rebound by _refreshStream. Use the
+    // current route for this local path, otherwise keep the original URL.
+    final rebound = _byPath.values
+        .where((route) => route.upstream.path == upstream.path)
+        .map((route) => route.upstream)
+        .firstOrNull;
+    final target = rebound ?? upstream;
+    final retry = await _fetch(
+      target,
+      _headers,
+      _cancel!,
+    ).timeout(_upstreamTimeout);
+    return retry;
+  }
+
+  /// Coalesced re-resolution: many segments can fail in one wave, but only
+  /// one Kwik/AnimePahe resolve pass should run.
+  Future<void> _refreshStream() async {
+    final pending = _resolving;
+    if (pending != null) return pending;
+    final resolver = this.resolver;
+    if (resolver == null) return;
+    final future = _doRefresh(resolver);
+    _resolving = future;
+    try {
+      await future;
+    } finally {
+      _resolving = null;
+    }
+  }
+
+  Future<void> _doRefresh(StreamResolver resolver) async {
+    try {
+      final fresh = await resolver();
+      if (_server == null || (_cancel?.isCancelled ?? false)) return;
+      // Capture the OLD base before replacing the current stream URL.
+      final oldBase = _routeBase(_currentUpstream);
+      final newBase = fresh.m3u8Url;
+      _headers = fresh.headers;
+      _currentUpstream = newBase;
+      for (final entry in _byPath.entries.toList()) {
+        final route = entry.value;
+        final rebound = _rebind(route.upstream, oldBase, newBase);
+        _byPath[entry.key] = _Route(
+          upstream: rebound,
+          playlist: route.playlist,
+          contentType: route.contentType,
+        );
+      }
+      _byUpstream.clear();
+      for (final entry in _byPath.entries) {
+        _byUpstream[entry.value.upstream.toString()] = entry.key;
+      }
+      _playlists.clear();
+      debugPrint('HLS proxy re-resolved stream; routes rebound');
+    } catch (error) {
+      debugPrint('HLS proxy re-resolve failed: $error');
+    }
+  }
+
+  /// Base URI of a stream URL: everything before the master playlist file.
+  static Uri _routeBase(Uri? stream) {
+    if (stream == null) return Uri.parse('https://unknown/');
+    final segments = stream.pathSegments.toList()..removeLast();
+    return stream.replace(pathSegments: segments, query: '');
+  }
+
+  static Uri _rebind(Uri old, Uri oldBase, Uri newBase) {
+    final relative = oldBase.path.isEmpty
+        ? old.path
+        : old.path.startsWith(oldBase.path)
+        ? old.path.substring(oldBase.path.length)
+        : old.path;
+    final path = newBase.path.replaceFirst(RegExp(r'/[^/]+$'), '') + relative;
+    return newBase.replace(path: path, query: '');
   }
 
   Future<List<int>> _loadPlaylist(Uri upstream, CancelToken cancel) async {

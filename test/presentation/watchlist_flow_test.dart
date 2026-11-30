@@ -165,9 +165,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('watchlist-anime-1')), findsOneWidget);
-    expect(find.text('2002 \u00b7 TV \u00b7 220 ep'), findsOneWidget);
+    expect(find.textContaining('2002 \u00b7 TV \u00b7 220 ep'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('watchlist-remove-anime-1')));
+    await tester.tap(find.byKey(const ValueKey('watchlist-menu-anime-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
 
     expect(watchlist.entries, isEmpty);

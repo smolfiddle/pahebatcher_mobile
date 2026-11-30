@@ -70,6 +70,41 @@ void main() {
     expect(logs, isNotEmpty);
   });
 
+  test('v2 envelope roundtrips check settings and history', () async {
+    final entry = WatchlistEntry(
+      anime: _anime,
+      addedAt: DateTime.parse('2026-10-20T12:34:56Z'),
+      check: const WatchlistCheckSettings(autoDownload: true, hlsWorkers: 3),
+      lastCheckedAt: DateTime.parse('2026-12-01T00:00:00Z'),
+      downloadedEpisodeNumbers: const {1, 3},
+    );
+    await repository.save([entry]);
+
+    final raw = await (await repository.watchlistFile()).readAsString();
+    expect(raw, contains('"schemaVersion":2'));
+
+    final loaded = await repository.load();
+    expect(loaded.single.check.autoDownload, isTrue);
+    expect(loaded.single.check.hlsWorkers, 3);
+    expect(loaded.single.lastCheckedAt, DateTime.parse('2026-12-01T00:00:00Z'));
+    expect(loaded.single.downloadedEpisodeNumbers, {1, 3});
+  });
+
+  test('legacy v1 array migrates with autoDownload off', () async {
+    final file = await repository.watchlistFile();
+    await file.writeAsString(
+      '[{"sessionId":"anime-1","title":"Naruto",'
+      '"pageUrl":"https://animepahe.pw/anime/anime-1",'
+      '"addedAt":"2026-10-20T12:34:56Z"}]',
+    );
+
+    final loaded = await repository.load();
+    expect(loaded, hasLength(1));
+    expect(loaded.single.check.autoDownload, isFalse);
+    expect(loaded.single.downloadedEpisodeNumbers, isEmpty);
+    expect(loaded.single.lastCheckedAt, isNull);
+  });
+
   test('invalid entries are skipped', () async {
     final file = await repository.watchlistFile();
     await file.writeAsString(

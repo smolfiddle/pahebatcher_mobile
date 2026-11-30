@@ -139,6 +139,66 @@ void main() {
     expect(missing.response.statusCode, HttpStatus.notFound);
   });
 
+  test('re-resolves an expired CDN token and keeps serving the local URL',
+      () async {
+    final client = HttpClient();
+    addTearDown(client.close);
+    var resolveCount = 0;
+    var segmentAttempts = 0;
+    final freshStream = StreamInfo(
+      m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=fresh'),
+      audio: AudioVariant.sub,
+      headers: {'User-Agent': 'Fresh UA', 'Referer': 'https://kwik.si/fresh'},
+      resolvedAt: DateTime.now(),
+    );
+    final proxy = HlsProxyServer(
+      fetch: (uri, requestedHeaders, cancelToken) async {
+        if (uri.path.endsWith('index.m3u8')) {
+          return Uint8List.fromList(
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n'),
+          );
+        }
+        if (uri.path.endsWith('seg1.ts')) {
+          segmentAttempts++;
+          if (segmentAttempts == 1) {
+            // An expired CDN token returns a short HTML challenge body.
+            return Uint8List.fromList(
+              utf8.encode('<html>Access Denied</html>'),
+            );
+          }
+          return Uint8List.fromList([1, 2, 3]);
+        }
+        fail('unexpected upstream request: $uri');
+      },
+      resolver: () async {
+        resolveCount++;
+        return freshStream;
+      },
+    );
+    addTearDown(proxy.stop);
+
+    final local = await proxy.start(
+      StreamInfo(
+        m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=old'),
+        audio: AudioVariant.sub,
+        headers: headers,
+        resolvedAt: DateTime.now(),
+      ),
+    );
+    final media = await get(client, local);
+    final segmentLine = utf8
+        .decode(media.body)
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty && !line.startsWith('#'));
+    final segment = await get(client, Uri.parse(segmentLine));
+
+    expect(segment.response.statusCode, HttpStatus.ok);
+    expect(segment.body, [1, 2, 3]);
+    expect(resolveCount, 1);
+    expect(segmentAttempts, 2);
+  });
+
   test('fetches segment requests concurrently', () async {
     final playlist = Uri.parse('https://cdn.example.com/show/index.m3u8');
     final started = <String>[];

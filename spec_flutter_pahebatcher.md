@@ -479,8 +479,8 @@ retargeted at the fresh release instead of creating a second downloader.
 | FR-8.3 | The watchlist SHALL remember deleted episodes and not re-download them unless explicitly requested. |
 | FR-8.4 | Watchlist entries SHALL survive anime session-ID rotation via title/URL relinking.                  |
 
-**Descope amendment 2026-10-31 (developer).** FR-8.2 and FR-8.3 are
-descoped. The watchlist stays a manual bookmark list with session-ID
+**Descope amendment 2026-10-31 (developer).** FR-8.2 and FR-8.3 were
+descoped. The watchlist stayed a manual bookmark list with session-ID
 relinking (FR-8.1, FR-8.4, both shipped). Rationale: episode discovery is
 owned by dedicated external trackers (e.g. Anilist); an in-app
 new-episode check with auto-download duplicates that role and can silently
@@ -489,6 +489,19 @@ live episode list through the same fetch path as search, so the manual
 refresh path is the app itself. MediaStore export (FR-11) remains the
 already-recorded README limitation: published files land in
 `Download/PaheBatcher/` directly.
+
+**Amendment 2026-12-01 (smolfiddle, owner-approved).** The 2026-10-31
+descope of FR-8.2/FR-8.3 is reversed. The watchlist gains a V1 foreground
+`Check now` port of the upstream CLI `watchlist check`, per
+`docs/specs/watchlist_check_port.md`: per-entry downloaded-episode history
+with sticky deletion skip, manual Check now (all/one), foreground auto-check
+of stale opted-in entries (6 h threshold), one auto-relink attempt on a dead
+entry, Reset history, and a result summary. autoDownload defaults to OFF for
+all entries (no surprise back-catalogue downloads); per-entry advanced
+settings are persisted but inherited from AppConfig in V1. V1 is
+foreground-only — no WorkManager — because the WebView fetch transport
+requires a live UI isolate. New-episode badges remain out of scope. This is
+a deliberate downstream parity port, not tracker integration.
 
 #### 6.9 Library / Sessions
 
@@ -942,10 +955,17 @@ auto-download, and session-ID relinking remain Phase 5 work.
 
 **Status amendment 2026-10-31 (developer).** Session-ID relinking shipped
 in P5 (title search, exact normalized-title match). Reconciliation, the
-known/downloaded/deleted episode sets, and auto-download are descoped per
-the Part 6.8 amendment of the same date and remain unimplemented by
-decision; the reconciliation design and data model above are retained as
-reference only.
+known/downloaded/deleted episode sets, and auto-download were descoped per
+the Part 6.8 amendment of the same date; the reconciliation design and data
+model above were retained as reference only.
+
+**Status amendment 2026-12-01 (smolfiddle).** The 2026-10-31 descope is
+reversed (see Part 6.8). V1 implements the foreground `watchlist check` port
+with a v2 watchlist envelope, a pure planning function, per-entry history,
+and manual/foreground triggers per `docs/specs/watchlist_check_port.md`.
+Entries carry `WatchlistCheckSettings` and `downloadedEpisodeNumbers`;
+history is episode-number based and sticky across folder deletion. The
+reconciliation design above is superseded by the port spec.
 
 ---
 
