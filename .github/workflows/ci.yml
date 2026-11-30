@@ -10,6 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Gradle 8.14 (the checked-in wrapper) is incompatible with the Java 25
+      # that ubuntu-latest now defaults to. Pin the JDK Flutter builds with.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -26,5 +32,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pahebatcher-arm64-debug
-          path: build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: warn
