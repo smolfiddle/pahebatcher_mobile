@@ -1,8 +1,9 @@
 # V1.2.0 Fix Evidence — 2026-12-01
 
-Branch: fix/pbm-1.2.0-hardening-features (uncommitted at time of writing)
+Branch: fix/pbm-1.2.0-hardening-features (merged to main)
 Owner: smolfiddle
 Baseline: v1.1.2+5 @ c6fa700
+Release: v1.2.0+6 (versionName 1.2.0, versionCode 6), arm64 debug and release
 
 ## Scope
 
