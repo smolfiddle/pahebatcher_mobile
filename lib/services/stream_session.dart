@@ -12,7 +12,11 @@ class StreamSession {
   StreamSession({
     required this.proxy,
     required this.repository,
-  });
+  }) {
+    // The proxy can stop itself (idle/lifetime watchdog); clear our state so
+    // the in-app banner never lies about an active stream.
+    proxy.onStoppedCallback = () async => _clearState();
+  }
 
   final HlsProxyServer proxy;
   final AnimePaheRepository repository;
@@ -21,6 +25,13 @@ class StreamSession {
   StreamInfo? _stream;
 
   final _state = StreamController<StreamInfo?>.broadcast();
+  Future<void> _opLock = Future<void>.value();
+
+  Future<T> _synchronized<T>(Future<T> Function() action) {
+    final result = _opLock.then((_) => action());
+    _opLock = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
 
   /// Emits the active stream, or null when no stream is running.
   Stream<StreamInfo?> watch() => _state.stream;
@@ -31,9 +42,23 @@ class StreamSession {
 
   /// Starts (or replaces) the active stream. A previous stream is stopped
   /// first so only one proxy/keep-alive service is ever active.
-  Future<Uri> start(AnimeRelease release, int quality) async {
-    await stop();
-    final stream = await repository.resolveStream(release, quality: quality);
+  Future<Uri> start(
+    AnimeRelease release,
+    int quality, {
+    StreamInfo? resolved,
+  }) {
+    return _synchronized(() => _start(release, quality, resolved: resolved));
+  }
+
+  Future<Uri> _start(
+    AnimeRelease release,
+    int quality, {
+    StreamInfo? resolved,
+  }) async {
+    await _stop();
+    // A caller may already have resolved the stream (for audio selection).
+    // Reuse it so a stream start costs one WebView round trip, not two.
+    final stream = resolved ?? await repository.resolveStream(release, quality: quality);
     _stream = stream;
     // The proxy calls this on CDN expiry; it must resolve the SAME release
     // and quality so the external player keeps playing the same episode.
@@ -56,10 +81,19 @@ class StreamSession {
   }
 
   /// Stops the active stream and releases the proxy/keep-alive service.
-  Future<void> stop() async {
+  Future<void> stop() {
+    return _synchronized(_stop);
+  }
+
+  Future<void> _stop() async {
     if (!isActive) return;
     await proxy.stop();
+    _clearState();
+  }
+
+  void _clearState() {
     proxy.resolver = null;
+    if (_stream == null) return;
     _stream = null;
     _localUri = null;
     _state.add(null);
@@ -67,6 +101,7 @@ class StreamSession {
 
   Future<void> dispose() async {
     await stop();
+    proxy.onStoppedCallback = null;
     await _state.close();
   }
 }

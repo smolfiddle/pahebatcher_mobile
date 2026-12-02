@@ -7,6 +7,15 @@ class StreamKeepAlive {
 
   static const MethodChannel _channel = MethodChannel('pahebatcher/stream');
 
+  /// Registers a handler for the notification's Stop action. The native Stop
+  /// button re-enters MainActivity, which invokes this method so the Dart
+  /// stream session can tear down proxy, service and banner together.
+  void listenForNotificationStop(VoidCallback onStop) {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'stopStreamFromNotification') onStop();
+    });
+  }
+
   Future<void> start(String title) async {
     final trimmed = title.trim();
     await _channel.invokeMethod<bool>('startStreamService', {

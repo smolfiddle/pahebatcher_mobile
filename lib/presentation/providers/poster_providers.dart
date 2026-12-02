@@ -1,9 +1,13 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../../data/http/pahe_transport.dart';
 import '../../services/local_poster.dart';
+import 'config_providers.dart';
 import 'network_providers.dart';
 
 /// Loads poster images through the site transport abstraction. Cloudflare
@@ -48,6 +52,24 @@ final posterLoaderProvider = Provider<PosterLoader>((ref) {
   return PosterLoader(ref.watch(siteTransportProvider));
 });
 
-final localPosterResolverProvider = Provider<LocalPosterResolver>((ref) {
-  return const LocalPosterResolver();
+final localPosterResolverProvider = FutureProvider<LocalPosterResolver>((
+  ref,
+) async {
+  // Same library-root decision as the download repository: configured
+  // outputDir, otherwise the app-specific external pahebatcher directory.
+  final configured =
+      ref.watch(configControllerProvider).valueOrNull?.outputDir.trim() ?? '';
+  final roots = <Directory>[];
+  if (configured.isNotEmpty) {
+    roots.add(Directory(configured));
+  } else {
+    final external = await getExternalStorageDirectory();
+    final support = await getApplicationSupportDirectory();
+    roots.add(
+      Directory(
+        p.join(external?.path ?? support.path, 'pahebatcher'),
+      ),
+    );
+  }
+  return LocalPosterResolver(libraryRoots: roots);
 });

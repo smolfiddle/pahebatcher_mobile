@@ -1108,36 +1108,50 @@ void main() {
 
     // First run: download some segments.
     final task = (await repo.enqueue(anime(), release())).task;
+    final done = await repo
+        .watchTask(task.taskId)
+        .firstWhere((t) => t.state == TaskState.completed)
+        .timeout(const Duration(seconds: 10));
+
+    // Capture the real fingerprint produced by a successful run.
+    final store = SegmentStore(root: tasksRoot, taskId: task.taskId);
+    final freshFingerprint = (await store.readManifest()).playlistHash;
+    expect(freshFingerprint, isNotNull);
+
+    // Simulate playlist drift: rewrite the manifest with a stale fingerprint.
+    final manifest = await store.readManifest();
+    await store.writeManifest(
+      SegmentManifest(
+        taskId: manifest.taskId,
+        episodeNumber: manifest.episodeNumber,
+        episodeSessionId: manifest.episodeSessionId,
+        audio: manifest.audio,
+        qualityLabel: manifest.qualityLabel,
+        totalSegments: manifest.totalSegments,
+        updatedAt: manifest.updatedAt,
+        playlistHash: 'stale-hash',
+      ),
+    );
+    expect((await store.readManifest()).playlistHash, 'stale-hash');
+
+    // Force a re-run through the production path: deleting the output marks
+    // the task failed, then retry starts a new run which calls _manifestFor.
+    final output = File(done.outputPath!.toFilePath());
+    await output.delete();
+    await repo.validateOutputs(force: true);
+    expect(repo.tasks.single.state, TaskState.failed);
+
+    await repo.retryMany([task.taskId]);
     await repo
         .watchTask(task.taskId)
         .firstWhere((t) => t.state == TaskState.completed)
         .timeout(const Duration(seconds: 10));
 
-    // Simulate playlist drift: modify the manifest's playlistHash.
-    final store = SegmentStore(root: tasksRoot, taskId: task.taskId);
-    if (await store.manifestFile.exists()) {
-      final manifest = await store.readManifest();
-      // Force a drift by rewriting with a wrong hash.
-      await store.writeManifest(
-        SegmentManifest(
-          taskId: manifest.taskId,
-          episodeNumber: manifest.episodeNumber,
-          episodeSessionId: manifest.episodeSessionId,
-          audio: manifest.audio,
-          qualityLabel: manifest.qualityLabel,
-          totalSegments: manifest.totalSegments,
-          updatedAt: manifest.updatedAt,
-          playlistHash: 'stale-hash',
-        ),
-      );
-    }
-
-    // The drifted manifest is readable and carries the stale fingerprint;
-    // the next resolve pass compares it against the fresh playlist and resets
-    // the store before reusing any segments.
-    final drifted = await store.readManifest();
-    expect(drifted.playlistHash, 'stale-hash');
-    expect(drifted.totalSegments, 3);
+    // The reset path re-initialized the store with the FRESH fingerprint;
+    // without reset the stale hash would have survived the re-run.
+    final afterReset = await store.readManifest();
+    expect(afterReset.playlistHash, freshFingerprint);
+    expect(afterReset.playlistHash, isNot('stale-hash'));
     await repo.dispose();
   });
 

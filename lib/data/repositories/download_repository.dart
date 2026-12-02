@@ -718,13 +718,11 @@ class DefaultDownloadRepository implements DownloadRepository {
 
     if (deleteOutput) {
       final output = task.outputPath;
-      if (output != null) {
+      // A borrowed output points at a file published by another task, on both
+      // MediaStore (content:) and legacy (file:) storage. Never delete it.
+      if (output != null && !task.borrowedOutput) {
         if (output.scheme == 'content') {
-          // A borrowed URI points at a file owned by another task. Never
-          // delete it: only the owning task may remove its published output.
-          if (!task.borrowedOutput) {
-            await _deletePublished(output, owner: task.taskId);
-          }
+          await _deletePublished(output, owner: task.taskId);
         } else {
           try {
             final file = File(output.toFilePath());
@@ -1500,13 +1498,10 @@ class DefaultDownloadRepository implements DownloadRepository {
       await publish(poster, folder: folder, mimeType: 'image/jpeg');
     } on Exception {
       // The poster is cosmetic; an episode download must still succeed.
-    } finally {
-      try {
-        if (await poster.exists()) await poster.delete();
-      } on FileSystemException {
-        // Best-effort cleanup of the staging poster.
-      }
     }
+    // Keep the staged poster beside the library copy. LocalPosterResolver
+    // reads it so poster tiles never re-fetch an image already on the device
+    // (2026-12-01). Cleanup is handled by task deletion, not here.
   }
 
   Future<void> _failIfCurrent(RunToken token, AppException error) async {

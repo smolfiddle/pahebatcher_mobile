@@ -30,6 +30,19 @@ loading/error polish and a structured README with fresh screenshots. Evidence:
 after the user explicitly requested the release. Spec 6.5, 9.2 and 11.2 carry
 the 2026-11-11 amendments.
 
+The 2026-12-01 v1.2.0 round (branch `fix/pbm-1.2.0-hardening-features`,
+released as tag `v1.2.0`) added: owner-safe deletes for borrowed MediaStore
+output, loopback-proxy re-resolve on CDN token expiry (the ~60 s stream stop),
+a cancellable active stream with a Stop banner, a dismissible startup
+Cloudflare gate, local `poster.jpg` preference with full-screen expand,
+notification controls, and the foreground `watchlist check` V1 port with a
+v2 watchlist envelope. The 2026-10-31 FR-8.2/8.3 descope was reversed with a
+dated main-spec amendment; `docs/specs/watchlist_check_port.md` is approved.
+Evidence: `docs/V1_2_0_FIX_EVIDENCE.md`. Post-release CI fixes pin Flutter
+3.41.7 and restore Gradle 8.14 / AGP 8.11.1 / Kotlin 2.2.20: newer Flutter
+forces AGP 9, which `flutter_inappwebview_android` 1.1.3 rejects. CI is green
+on `main` (run 46469974408).
+
 ## Non-negotiables
 
 - **Analyzer loop.** Run `flutter analyze` after every few files. Zero issues

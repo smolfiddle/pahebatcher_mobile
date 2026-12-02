@@ -38,4 +38,4 @@ jobs:
         with:
           name: pahebatcher-arm64-debug
           path: build/app/outputs/flutter-apk/app-debug.apk
-          if-no-files-found: warn
+          if-no-files-found: error

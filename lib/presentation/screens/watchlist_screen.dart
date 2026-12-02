@@ -8,6 +8,15 @@ import '../widgets/anime_poster.dart';
 import '../widgets/empty_state.dart';
 import 'anime_detail_screen.dart';
 
+/// Short human-readable age for the watchlist "last checked" subtitle.
+String _timeAgo(DateTime at) {
+  final delta = DateTime.now().difference(at);
+  if (delta.inMinutes < 1) return 'just now';
+  if (delta.inHours < 1) return '${delta.inMinutes}m ago';
+  if (delta.inDays < 1) return '${delta.inHours}h ago';
+  return '${delta.inDays}d ago';
+}
+
 class WatchlistScreen extends ConsumerStatefulWidget {
   const WatchlistScreen({super.key});
 
@@ -51,6 +60,28 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
     } catch (error) {
       if (mounted) {
         messenger.showSnackBar(SnackBar(content: Text('Check failed: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _checkOne(WatchlistEntry entry) async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final summary = await ref
+          .read(watchlistControllerProvider.notifier)
+          .checkNow(entries: [entry]);
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(_describe(summary))));
+      }
+    } catch (error) {
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('Check failed: $error')),
+        );
       }
     } finally {
       if (mounted) setState(() => _checking = false);
@@ -155,16 +186,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
                     .read(watchlistControllerProvider.notifier)
                     .toggle(entries[index].anime),
                 onRelink: () => _relink(entries[index]),
-                onCheck: () async {
-                  final summary = await ref
-                      .read(watchlistControllerProvider.notifier)
-                      .checkNow(entries: [entries[index]]);
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(SnackBar(content: Text(_describe(summary))));
-                  }
-                },
+                onCheck: () => _checkOne(entries[index]),
                 onToggleAuto: () => ref
                     .read(watchlistControllerProvider.notifier)
                     .toggleAutoDownload(entries[index]),
@@ -227,6 +249,8 @@ class _WatchlistTile extends StatelessWidget {
       if (anime.episodeCount != null) '${anime.episodeCount} ep',
       '${entry.downloadedEpisodeNumbers.length} saved',
       if (entry.check.autoDownload) 'auto-check on',
+      if (entry.lastCheckedAt != null)
+        'checked ${_timeAgo(entry.lastCheckedAt!)}',
     ].join(' \u00b7 ');
 
     return ListTile(
@@ -248,6 +272,7 @@ class _WatchlistTile extends StatelessWidget {
       subtitle: Text(meta, maxLines: 2, overflow: TextOverflow.ellipsis),
       trailing: PopupMenuButton<String>(
         key: ValueKey('watchlist-menu-${anime.sessionId}'),
+        tooltip: 'Watchlist actions',
         onSelected: (action) {
           switch (action) {
             case 'check':

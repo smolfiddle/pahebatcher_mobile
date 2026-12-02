@@ -54,6 +54,10 @@ class HlsProxyServer {
   final Future<void> Function(StreamInfo stream)? onStarted;
   final Future<void> Function()? onStopped;
   StreamResolver? resolver;
+
+  /// Called whenever the proxy stops, including its own idle/lifetime
+  /// watchdog, so owners such as StreamSession can clear active state.
+  Future<void> Function()? onStoppedCallback;
   final Map<String, _Route> _byPath = {};
   final Map<String, String> _byUpstream = {};
   final Map<String, List<int>> _playlists = {};
@@ -138,6 +142,14 @@ class HlsProxyServer {
         await onStopped?.call();
       } catch (_) {
         // Cleanup must not fail a stream teardown.
+      }
+    }
+    final ownerCallback = onStoppedCallback;
+    if (ownerCallback != null) {
+      try {
+        await ownerCallback();
+      } catch (_) {
+        // State sync must never fail a teardown.
       }
     }
   }
@@ -364,7 +376,9 @@ class HlsProxyServer {
         ? old.path.substring(oldBase.path.length)
         : old.path;
     final path = newBase.path.replaceFirst(RegExp(r'/[^/]+$'), '') + relative;
-    return newBase.replace(path: path, query: '');
+    // Media CDN tokens live in the query string. Carry the fresh master
+    // playlist's token over so the retried segment/key does not 403 again.
+    return newBase.replace(path: path, query: newBase.query);
   }
 
   Future<List<int>> _loadPlaylist(Uri upstream, CancelToken cancel) async {

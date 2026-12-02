@@ -30,6 +30,7 @@ class MainActivity : FlutterActivity() {
     private var pendingSaveMime: String? = null
     private var pendingSaveOwner: String? = null
     private var pendingSaveResult: MethodChannel.Result? = null
+    private var streamChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -66,8 +67,11 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "pahebatcher/stream")
-            .setMethodCallHandler { call, result ->
+        streamChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "pahebatcher/stream",
+        )
+        streamChannel!!.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "startStreamService" -> startStreamService(
                         call.argument<String>("title"),
@@ -77,6 +81,23 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleStreamStopIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handleStreamStopIntent(intent)
+    }
+
+    private fun handleStreamStopIntent(intent: Intent?) {
+        if (intent?.action != StreamService.ACTION_STOP) return
+        // Clear the action so a later resume does not stop a new stream.
+        intent.action = null
+        streamChannel?.invokeMethod("stopStreamFromNotification", null)
     }
 
     override fun onDestroy() {
@@ -469,7 +490,25 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             } else if (uri.scheme == "content") {
-                contentResolver.delete(uri, null, null) > 0
+                // Pre-Q MediaStore still supports TITLE; honour ownership.
+                if (owner == null) {
+                    false
+                } else {
+                    val actualOwner = contentResolver.query(
+                        uri,
+                        arrayOf(MediaStore.MediaColumns.TITLE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }
+                    if (actualOwner == null || actualOwner != owner) {
+                        false
+                    } else {
+                        contentResolver.delete(uri, null, null) > 0
+                    }
+                }
             } else {
                 val file = File(uri.path ?: "")
                 file.exists() && file.delete()

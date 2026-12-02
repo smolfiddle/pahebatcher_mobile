@@ -16,10 +16,20 @@ final watchlistRepositoryProvider = Provider<WatchlistRepository>((ref) {
 final watchlistCheckServiceProvider = FutureProvider<WatchlistCheckService>((
   ref,
 ) async {
+  final animePahe = ref.watch(animePaheRepositoryProvider);
+  final downloads = await ref.watch(downloadRepositoryProvider.future);
+  final watchlist = ref.watch(watchlistRepositoryProvider);
   return WatchlistCheckService(
-    animePahe: ref.watch(animePaheRepositoryProvider),
-    downloads: await ref.watch(downloadRepositoryProvider.future),
-    watchlist: ref.watch(watchlistRepositoryProvider),
+    fetchAnime: (sessionId, {page = 1, titleHint}) =>
+        animePahe.fetchAnime(sessionId, page: page, titleHint: titleHint),
+    search: (query) => animePahe.search(query),
+    tasks: () => downloads.tasks,
+    queuePaused: () => downloads.queuePaused,
+    enqueueMany: (anime, releases) =>
+        downloads.enqueueMany(anime, releases),
+    watchTask: (taskId) => downloads.watchTask(taskId),
+    loadWatchlist: () => watchlist.load(),
+    saveWatchlist: (entries) => watchlist.save(entries),
   );
 });
 

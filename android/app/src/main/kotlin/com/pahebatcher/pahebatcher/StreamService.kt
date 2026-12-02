@@ -57,19 +57,31 @@ class StreamService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // Stop re-enters the app, which invokes the Dart stream-session teardown
+        // via the method channel. This keeps proxy, keep-alive and banner in
+        // sync rather than killing only the native service.
+        val stopApp = PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java).setAction(ACTION_STOP).also {
+                it.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
             Notification.Builder(this)
         }
         return builder
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle("PaheBatcher streaming")
             .setContentText(title)
             .setContentIntent(openApp)
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOngoing(true)
             .setShowWhen(false)
+            .addAction(R.drawable.ic_stat_download, "Stop stream", stopApp)
             .build()
     }
 
@@ -101,6 +113,7 @@ class StreamService : Service() {
 
     companion object {
         const val EXTRA_TITLE = "title"
+        const val ACTION_STOP = "com.pahebatcher.pahebatcher.STOP_STREAM"
         private const val CHANNEL_ID = "pahebatcher_stream"
         private const val NOTIFICATION_ID = 7421
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L

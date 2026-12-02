@@ -16,7 +16,7 @@ import 'network_providers.dart';
 /// or lifetime limit, or when the provider container is torn down.
 final hlsProxyProvider = Provider<HlsProxyServer>((ref) {
   final http = ref.watch(httpClientProvider);
-  const keepAlive = StreamKeepAlive();
+  final keepAlive = StreamKeepAlive();
   final proxy = HlsProxyServer(
     fetch: (uri, headers, cancelToken) async {
       final response = await http.getBytes(
@@ -34,6 +34,9 @@ final hlsProxyProvider = Provider<HlsProxyServer>((ref) {
     onStarted: (stream) => keepAlive.start(stream.title ?? 'episode'),
     onStopped: keepAlive.stop,
   );
+  // The notification Stop button flows through Dart so proxy, keep-alive and
+  // the in-app banner (via onStoppedCallback) tear down together.
+  keepAlive.listenForNotificationStop(() => unawaited(proxy.stop()));
   ref.onDispose(() => unawaited(proxy.stop()));
   return proxy;
 });

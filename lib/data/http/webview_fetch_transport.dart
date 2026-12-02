@@ -176,39 +176,49 @@ class WebViewFetchTransport implements PaheTransport {
   }
 
   Future<T> _withMediaSlot<T>(Future<T> Function() action) async {
-    while (_siteWaiting) {
-      // A site request is navigating the shared WebView; hold new media work
-      // until its turn ends so the in-flight wave can drain (P6.5 PERF-02).
-      final turn = _siteTurn ??= Completer<void>();
-      await turn.future;
-    }
-    if (_mediaInFlight >= _mediaConcurrency) {
-      final waiter = Completer<void>();
-      _mediaWaiters.add(waiter);
-      await waiter.future;
-      // Slot transferred from the previous occupant (audit N10); do not
-      // increment again or a new arrival can steal the freed slot.
-    } else {
-      _mediaInFlight++;
-    }
-    try {
-      return await action();
-    } finally {
-      if (_mediaWaiters.isNotEmpty) {
-        _mediaWaiters.removeAt(0).complete();
-        // Slot ownership transfers to the woken waiter.
+    while (true) {
+      while (_siteWaiting) {
+        // A site request is navigating the shared WebView; hold new media
+        // work until its turn ends so the wave can drain (P6.5 PERF-02).
+        final turn = _siteTurn ??= Completer<void>();
+        await turn.future;
+      }
+      if (_mediaInFlight >= _mediaConcurrency) {
+        final waiter = Completer<void>();
+        _mediaWaiters.add(waiter);
+        await waiter.future;
+        // We inherited a slot (audit N10). A site turn may have been acquired
+        // while we waited; starting work now would tear down the media page
+        // mid-fetch (the v1.1.0 hang class). Hand the slot back and re-check.
+        if (_siteWaiting) {
+          _releaseMediaSlot();
+          continue;
+        }
       } else {
-        _mediaInFlight--;
-        if (_mediaInFlight == 0) {
-          // Complete AND clear the drain (v1.1.1 hang fix): leaving the
-          // completed completer in the field made every later drain-wait
-          // return instantly, so site navigations tore down the media page's
-          // JS while segment fetches were still running.
-          final drain = _mediaDrain;
-          _mediaDrain = null;
-          if (drain != null && !drain.isCompleted) {
-            drain.complete();
-          }
+        _mediaInFlight++;
+      }
+      try {
+        return await action();
+      } finally {
+        _releaseMediaSlot();
+      }
+    }
+  }
+
+  /// Releases one media slot, transferring it to the next waiter or completing
+  /// the drain when the wave empties. Completing AND clearing the drain (the
+  /// v1.1.1 hang fix) prevents a stale completed completer from making every
+  /// later drain-wait return instantly.
+  void _releaseMediaSlot() {
+    if (_mediaWaiters.isNotEmpty) {
+      _mediaWaiters.removeAt(0).complete();
+    } else {
+      _mediaInFlight--;
+      if (_mediaInFlight == 0) {
+        final drain = _mediaDrain;
+        _mediaDrain = null;
+        if (drain != null && !drain.isCompleted) {
+          drain.complete();
         }
       }
     }
@@ -601,11 +611,21 @@ class WebViewFetchTransport implements PaheTransport {
     required Map<String, String> headers,
     CancelToken? cancelToken,
   }) async {
-    final controller = await _ensureWebView();
-    if (cancelToken?.isCancelled ?? false) {
-      throw _cancelled(uri);
+    // Acquire the site turn before the first await: _returnToSite navigates
+    // the shared WebView, so media admissions must be held and its wave
+    // drained first (2026-12-01 amendment, same class as _loadPage/_loadImage).
+    _siteWaiting = true;
+    InAppWebViewController? controller;
+    try {
+      controller = await _ensureWebView();
+      if (cancelToken?.isCancelled ?? false) {
+        throw _cancelled(uri);
+      }
+      await _returnToSite(controller);
+    } catch (_) {
+      _endSiteTurn();
+      rethrow;
     }
-    await _returnToSite(controller);
     final id = (++_nextId).toString();
     final completer = Completer<Response<String>>();
     _pending[id] = (completer: completer, uri: uri);

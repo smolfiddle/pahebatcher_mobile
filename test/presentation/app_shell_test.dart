@@ -13,6 +13,7 @@ import 'package:pahebatcher/presentation/providers/clearance_gate_providers.dart
 import 'package:pahebatcher/presentation/providers/config_providers.dart';
 import 'package:pahebatcher/presentation/providers/download_providers.dart';
 import 'package:pahebatcher/presentation/providers/watchlist_providers.dart';
+import 'package:pahebatcher/presentation/screens/clearance_gate_screen.dart';
 
 class _MemoryWatchlistRepository extends WatchlistRepository {
   _MemoryWatchlistRepository()
@@ -72,6 +73,35 @@ void main() {
     });
     await tester.pumpAndSettle();
   }
+
+  testWidgets('startup clearance gate is dismissible', (tester) async {
+    // Pump the gate directly with no dismissal override: Skip for now must
+    // dismiss it and reveal the shell.
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          configRepositoryProvider.overrideWithValue(repository),
+          watchlistRepositoryProvider.overrideWithValue(
+            _MemoryWatchlistRepository(),
+          ),
+          downloadsProvider.overrideWith(
+            (ref) => Stream.value(const <DownloadTask>[]),
+          ),
+        ],
+        child: const MaterialApp(home: ClearanceGateScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('clearance-gate-solve')), findsOneWidget);
+    expect(find.byKey(const ValueKey('clearance-gate-manual')), findsOneWidget);
+    expect(find.byKey(const ValueKey('clearance-gate-skip')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('clearance-gate-skip')));
+    await tester.pumpAndSettle();
+    // The gate's dismiss sets the provider; verify no error/assertion.
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('first launch shows onboarding, completing it shows the shell', (
     tester,

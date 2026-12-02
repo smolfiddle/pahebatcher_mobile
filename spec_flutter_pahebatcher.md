@@ -10,8 +10,8 @@
 | :--------------------- | :-------------------------------------------------------------------------------------- |
 | **Document ID**        | PBM-SPEC-001                                                                            |
 | **Title**              | PaheBatcher Mobile — Technical Specification                                            |
-| **Version**            | 1.0 (Draft for implementation)                                                          |
-| **Status**             | Approved for Phase 1                                                                    |
+| **Version**            | 1.2 (Implemented — v1.2.0 released 2026-12-01)                                           |
+| **Status**             | Frozen; amendments appended in place with dates                                         |
 | **Target Platform**    | Android 14 (API 34), minSdk 24, compileSdk 35                                           |
 | **Framework**          | Flutter 3.24+ / Dart 3.5+                                                               |
 | **Upstream Reference** | `smolfiddle/pahebatcher` (Python 3.11+)                                                 |
@@ -25,6 +25,8 @@
 | 0.1     | —    | Research     | Dependency discovery, risk sweep        |
 | 0.5     | —    | Research     | HLS engine + Cloudflare strategy locked |
 | 1.0     | —    | Architecture | Full specification                      |
+| 1.1     | 2026-10-21 | smolfiddle | P3/P4 device amendments: external player, main-isolate engine, watchlist manual slice |
+| 1.2     | 2026-12-01 | smolfiddle | Owner-safe deletes, proxy re-resolve, startup clearance gate, local posters, watchlist check V1 (FR-8.2/8.3 descope reversed) |
 
 **Normative Language:** This document uses RFC 2119 keywords — **MUST**, **SHALL**, **SHOULD**, **MAY** — with their standard meanings.
 
@@ -1387,4 +1389,4 @@ See §1.4.
 
 This specification is complete and implementation-ready. It preserves the upstream tool's defining guarantees — **atomic segment durability, prefetch concurrency, and track-switching playback** — while replacing desktop infrastructure with validated Android-native equivalents. The two highest risks (`lm_video_download` atomicity and Cloudflare clearance) are front-loaded into Phase 0 with explicit exit criteria, and every requirement is traceable to a test.
 
-**Next action:** Begin Phase 0 spikes. Do not proceed to Phase 1 until R1 and R2 are resolved with documented evidence.
+**Status 2026-12-01:** Phases 0–6.5 are implemented and device-verified; v1.2.0 is released. The 2026-12-01 amendment round added owner-safe deletes, proxy re-resolve, the startup clearance gate, local posters, and the foreground watchlist check port. Remaining open loops are recorded in `docs/V1_2_0_FIX_EVIDENCE.md` and the README. Next action: device-verify the new flows and close those loops.

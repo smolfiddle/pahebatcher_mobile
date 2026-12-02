@@ -842,6 +842,7 @@ class _ReleaseTile extends ConsumerWidget {
       final local = await session.start(
         release.copyWith(audio: stream.audio),
         quality,
+        resolved: stream,
       );
       if (!context.mounted) return;
       final result = await ref

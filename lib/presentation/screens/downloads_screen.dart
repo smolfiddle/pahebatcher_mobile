@@ -261,6 +261,8 @@ class _QueueSummary extends StatelessWidget {
                           ? '$active active · $paused paused'
                           : paused > 0
                           ? '$paused paused'
+                          : failed > 0
+                          ? '$failed failed · needs attention'
                           : 'Queue idle',
                       style: theme.textTheme.titleSmall,
                     ),

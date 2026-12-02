@@ -46,7 +46,8 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
   }
 
   Future<Uint8List?> _startLoad() async {
-    final local = await ref.read(localPosterResolverProvider).read(widget.title);
+    final resolver = await ref.read(localPosterResolverProvider.future);
+    final local = await resolver.read(widget.title);
     if (local != null) return local;
     final url = widget.url;
     if (url == null || url.isEmpty) return null;
@@ -58,17 +59,34 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
       context: context,
       builder: (dialogContext) => Dialog(
         backgroundColor: Colors.transparent,
-        child: GestureDetector(
-          onTap: () => Navigator.of(dialogContext).pop(),
-          child: Center(
-            child: InteractiveViewer(
-              child: Image.memory(
-                bytes,
-                fit: BoxFit.contain,
-                semanticLabel: widget.title,
+        child: Stack(
+          children: [
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton.filled(
+                key: const ValueKey('poster-viewer-close'),
+                tooltip: 'Close poster',
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.of(dialogContext).pop(),
               ),
             ),
-          ),
+            Center(
+              child: GestureDetector(
+                onTap: () => Navigator.of(dialogContext).pop(),
+                child: Semantics(
+                  label: '${widget.title} poster, tap to close',
+                  child: InteractiveViewer(
+                    child: Image.memory(
+                      bytes,
+                      fit: BoxFit.contain,
+                      semanticLabel: widget.title,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
