@@ -264,6 +264,31 @@ Open loop: still unit-test-only. If the 1:01 stop persists, capture the
 the v1.2.2 notes) — the new `rebound ... changed=` line settles whether a
 fresh token was actually adopted.
 
+### v1.2.3 build receipts (2026-12-02)
+
+```
+$ flutter analyze
+No issues found! (10.8s)
+
+$ flutter test
+00:27 +187: All tests passed!
+
+$ flutter build apk --debug --target-platform android-arm64
+✓ Built app-debug.apk (73.6s)
+
+$ flutter build apk --release --target-platform android-arm64
+✓ Built app-release.apk (24.0MB, 144.6s)
+
+$ tool/package_apk.sh debug arm64 && tool/package_apk.sh release arm64
+dist/PaheBatcher-Mobile-v1.2.3-arm64-{debug,release}.apk
+```
+
+Release SHA-256: 057d72b505957b57c1f74f9508c3573b6c8dde95c51b1f76f141999903bd5335
+Debug SHA-256: 244edd9c0c96ec1cb9c0ea1e24dee28f830e9c961f967aa150110f048a7eff71
+
+Both builds used a temporary 896m Gradle heap; the daemon was stopped and
+gradle.properties restored to 1280m afterwards.
+
 ## Open loops
 
 - Device verification of the startup gate, poster expand, stream Stop/re-resolve,
