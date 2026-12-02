@@ -126,7 +126,7 @@ fixes.
 ## Post-release audit remediation (2026-12-02)
 
 A four-subagent TAM audit found defects in the new v1.2.0 features. Fixed on
-`fix/pbm-1.2.1-audit-remediation` (not yet released):
+`fix/pbm-1.2.1-audit-remediation` and released as v1.2.1+7 (2026-12-02):
 
 - Watchlist check recorded completion history only for paused tasks. It now
   records history for every newly queued/reactivated task, backfills
@@ -150,6 +150,32 @@ A four-subagent TAM audit found defects in the new v1.2.0 features. Fixed on
 New/updated tests: watchlist check service (5 tests), real D-09 reset path,
 token-bearing proxy re-resolve, dismissible startup gate, v1→v2 migration
 write-on-load. Full suite: 182 tests pass, analyzer clean.
+
+### v1.2.1 build receipts (2026-12-02)
+
+```
+$ flutter analyze
+No issues found! (15.2s)
+
+$ flutter test
+00:26 +182: All tests passed!
+
+$ flutter build apk --release --target-platform android-arm64
+✓ Built build/app/outputs/flutter-apk/app-release.apk (24.0MB)
+
+$ tool/package_apk.sh debug arm64
+dist/PaheBatcher-Mobile-v1.2.1-arm64-debug.apk
+
+$ tool/package_apk.sh release arm64
+dist/PaheBatcher-Mobile-v1.2.1-arm64-release.apk
+```
+
+Release SHA-256: 6fa21f0d446f348b18ffb032b9785ffa18f138954859a24c974a6945622b889d
+Debug SHA-256: 23c8f089288b70be4367eebc92d8f7ca526eecc7b6c0868e195ce17e223fd106
+
+Both builds used a temporary 896m Gradle heap; gradle.properties was restored
+to 1280m and Gradle daemons stopped afterwards. No new release tag for the
+v1.2.0 CI fixes; this v1.2.1 round is tagged separately.
 
 ## Open loops
 
