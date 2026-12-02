@@ -360,4 +360,28 @@ void main() {
 
     expect(adapter.requests.single.headers['Cookie'], isNull);
   });
+
+  test('media CDN 403 surfaces as a status-bearing NetworkException', () async {
+    // The proxy relies on this message to recover the status and re-resolve.
+    final adapter = FakeAdapter(
+      (options) async => ResponseBody.fromString('Forbidden', 403),
+    );
+    final dio = Dio()..httpClientAdapter = adapter;
+    final client = PaheHttpClient(
+      clearance: clearance,
+      dio: dio,
+      retry: const RetryPolicy(attempts: 1, baseDelay: Duration.zero),
+    );
+
+    expect(
+      () => client.getBytes(Uri.parse('https://cdn.example.com/seg1.ts')),
+      throwsA(
+        isA<NetworkException>().having(
+          (error) => error.message,
+          'message',
+          contains('HTTP 403'),
+        ),
+      ),
+    );
+  });
 }

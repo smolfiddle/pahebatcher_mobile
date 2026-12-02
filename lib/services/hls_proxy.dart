@@ -15,6 +15,22 @@ typedef HlsFetch =
       CancelToken cancelToken,
     );
 
+/// An upstream HTTP error surfaced by the fetch transport. A real CDN 403 is
+/// the primary signal of an expired token: the media transport converts it to
+/// an exception BEFORE any body is available, so the proxy cannot rely on a
+/// body heuristic (INV: never serve an error body as media).
+class HlsFetchException implements Exception {
+  const HlsFetchException(this.status, {this.message});
+  final int status;
+  final String? message;
+
+  bool get isClientError => status >= 400 && status < 500;
+  bool get isTokenExpired => status == 403 || status == 401;
+
+  @override
+  String toString() => 'HlsFetchException(status=$status, message=$message)';
+}
+
 /// Re-resolves a stream whose CDN token expired. The proxy keeps serving the
 /// same loopback URL, so the external player does not notice the swap.
 typedef StreamResolver = Future<StreamInfo> Function();
@@ -47,6 +63,10 @@ class HlsProxyServer {
   /// indefinitely.
   static const Duration _upstreamTimeout = Duration(seconds: 20);
 
+  /// Cached playlists expire so a seek reload cannot replay token-bearing
+  /// segment URLs forever (audit N16).
+  static const Duration playlistCacheTtl = Duration(seconds: 20);
+
   final HlsFetch _fetch;
   final Duration idleTimeout;
   final Duration maxLifetime;
@@ -61,6 +81,7 @@ class HlsProxyServer {
   final Map<String, _Route> _byPath = {};
   final Map<String, String> _byUpstream = {};
   final Map<String, List<int>> _playlists = {};
+  final Map<String, DateTime> _playlistCachedAt = {};
 
   HttpServer? _server;
   Timer? _watchdog;
@@ -73,7 +94,6 @@ class HlsProxyServer {
   bool _keepAliveActive = false;
   int _nextId = 0;
   Future<void>? _resolving;
-  Uri? _currentUpstream;
 
   Uri? get localUri => _localUri;
 
@@ -88,10 +108,12 @@ class HlsProxyServer {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server = server;
     try {
-      _currentUpstream = stream.m3u8Url;
       final rootPath = _register(stream.m3u8Url, extension: '.m3u8');
-      final body = await _loadPlaylist(stream.m3u8Url, cancel);
+      final loaded = await _fetchWithRecovery(rootPath, stream.m3u8Url);
+      if (loaded == null) throw const FormatException('Could not load HLS playlist');
+      final body = _rewrite(utf8.decode(loaded, allowMalformed: true), stream.m3u8Url);
       _playlists[rootPath] = body;
+      _playlistCachedAt[rootPath] = DateTime.now();
       final local = Uri.parse('http://127.0.0.1:${server.port}$rootPath');
       _localUri = local;
       server.listen(
@@ -128,11 +150,11 @@ class HlsProxyServer {
     _byPath.clear();
     _byUpstream.clear();
     _playlists.clear();
+    _playlistCachedAt.clear();
     _token = '';
     _startedAt = null;
     _lastRequestAt = null;
     _nextId = 0;
-    _currentUpstream = null;
     _resolving = null;
     if (server != null) {
       await server.close(force: true);
@@ -171,7 +193,12 @@ class HlsProxyServer {
     final name = request.uri.pathSegments.isEmpty
         ? '?'
         : request.uri.pathSegments.last;
-    debugPrint('HLS proxy request $name');
+    // Never log tokens/cookies — method, path and Range only (INV-5).
+    debugPrint(
+      'HLS proxy request $name method=${request.method} '
+      'range=${request.headers.value(HttpHeaders.rangeHeader) ?? ''} '
+      'path=${request.uri.path}',
+    );
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     try {
       if (request.method != 'GET' && request.method != 'HEAD') {
@@ -187,10 +214,28 @@ class HlsProxyServer {
       }
 
       if (route.playlist) {
-        final body =
-            _playlists[request.uri.path] ??
-            await _loadPlaylist(route.upstream, _cancel!);
-        _playlists[request.uri.path] = body;
+        // Cached playlists carry token-bearing segment URLs. Bound their age
+        // so a seek reload cannot replay expired tokens indefinitely (N16).
+        final cached = _playlists[request.uri.path];
+        final cacheAt = _playlistCachedAt[request.uri.path];
+        final freshEnough = cached != null &&
+            cacheAt != null &&
+            DateTime.now().difference(cacheAt) < playlistCacheTtl;
+        List<int> body;
+        if (freshEnough) {
+          body = cached;
+        } else {
+          final loaded = await _fetchWithRecovery(request.uri.path, route.upstream);
+          if (loaded == null) {
+            response.statusCode = HttpStatus.badGateway;
+            await response.close();
+            return;
+          }
+          body = _rewrite(utf8.decode(loaded, allowMalformed: true), route.upstream);
+          _playlists[request.uri.path] = body;
+          _playlistCachedAt[request.uri.path] = DateTime.now();
+          debugPrint('HLS proxy playlist refreshed $name ${body.length} bytes');
+        }
         response
           ..statusCode = HttpStatus.ok
           ..headers.contentType = ContentType(
@@ -206,15 +251,14 @@ class HlsProxyServer {
         return;
       }
 
-      var bytes = await _fetch(
-        route.upstream,
-        _headers,
-        _cancel!,
-      ).timeout(_upstreamTimeout);
-      if (_looksExpired(bytes)) {
-        // CDN token expired mid-playback (the ~60 s stop after seeking).
-        // Re-resolve once and retry the same local route so mpv keeps going.
-        bytes = await _retryWithFreshStream(route.upstream, bytes);
+      final bytes = await _fetchWithRecovery(request.uri.path, route.upstream);
+      if (bytes == null) {
+        // A real CDN failure that survived re-resolve. Return a body so mpv
+        // sees a transport error rather than an empty 502.
+        response.statusCode = HttpStatus.badGateway;
+        await response.close();
+        debugPrint('HLS proxy failed $name (upstream rejected after retry)');
+        return;
       }
       await _writeBytes(request, response, bytes, route.contentType);
       await response.close();
@@ -282,39 +326,67 @@ class HlsProxyServer {
     return (start: start, end: end.clamp(0, bytes.length - 1));
   }
 
-  /// CDN expiry answers are short error/HTML bodies, never media bytes.
+  /// Best-effort body heuristic. Status is the primary signal (see
+  /// [HlsFetchException]); this catches the secondary case where a CDN answers
+  /// HTTP 200 with an error/HTML page. No length cutoff: empty bodies and long
+  /// challenge pages are both possible.
   static bool _looksExpired(List<int> bytes) {
-    if (bytes.length > 4096) return false;
+    if (bytes.isEmpty) return true;
     final text = String.fromCharCodes(bytes.take(1024)).toLowerCase();
     return text.contains('attention required') ||
         text.contains('access denied') ||
         text.contains('token expired') ||
         text.contains('403 forbidden') ||
-        text.contains('<html');
+        text.contains('forbidden') ||
+        text.contains('<html') ||
+        text.contains('<!doctype');
   }
 
-  /// Re-resolves the stream (coalesced across concurrent segments) and retries
-  /// the failed upstream with fresh headers and a fresh CDN URL.
-  Future<Uint8List> _retryWithFreshStream(
-    Uri upstream,
-    Uint8List original,
+  /// Fetches one upstream resource, recovering from an expired CDN token by
+  /// re-resolving the stream and retrying. Returns null only after recovery
+  /// is exhausted — the caller then answers 502 honestly instead of serving
+  /// an error body as media.
+  Future<Uint8List?> _fetchWithRecovery(
+    String localPath,
+    Uri initialUpstream,
   ) async {
-    final resolver = this.resolver;
-    if (resolver == null || _cancel == null) return original;
-    await _refreshStream();
-    // The route's upstream may have been rebound by _refreshStream. Use the
-    // current route for this local path, otherwise keep the original URL.
-    final rebound = _byPath.values
-        .where((route) => route.upstream.path == upstream.path)
-        .map((route) => route.upstream)
-        .firstOrNull;
-    final target = rebound ?? upstream;
-    final retry = await _fetch(
-      target,
-      _headers,
-      _cancel!,
-    ).timeout(_upstreamTimeout);
-    return retry;
+    var upstream = initialUpstream;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final bytes = await _fetch(
+          upstream,
+          _headers,
+          _cancel!,
+        ).timeout(_upstreamTimeout);
+        if (!_looksExpired(bytes)) return bytes;
+        debugPrint('HLS proxy expiry body detected for ${upstream.path} '
+            'len=${bytes.length}');
+      } on HlsFetchException catch (error) {
+        if (!error.isTokenExpired) {
+          debugPrint('HLS proxy upstream error ${error.status} for '
+              '${upstream.path}');
+          return null;
+        }
+        debugPrint('HLS proxy CDN ${error.status} for ${upstream.path}; '
+            're-resolving');
+      } catch (error) {
+        debugPrint('HLS proxy fetch failed for ${upstream.path}: $error');
+        return null;
+      }
+      // Expiry (403 or error body): re-resolve once per wave, then look up the
+      // rebound route by its STABLE local path. Matching by upstream path is
+      // unsafe when a CDN changes media paths on token rotation.
+      try {
+        await _refreshStream();
+      } catch (error) {
+        debugPrint('HLS proxy re-resolve failed: $error');
+        return null;
+      }
+      final rebound = _byPath[localPath];
+      if (rebound == null || identical(rebound.upstream, upstream)) return null;
+      upstream = rebound.upstream;
+    }
+    return null;
   }
 
   /// Coalesced re-resolution: many segments can fail in one wave, but only
@@ -334,64 +406,59 @@ class HlsProxyServer {
   }
 
   Future<void> _doRefresh(StreamResolver resolver) async {
-    try {
-      final fresh = await resolver();
-      if (_server == null || (_cancel?.isCancelled ?? false)) return;
-      // Capture the OLD base before replacing the current stream URL.
-      final oldBase = _routeBase(_currentUpstream);
-      final newBase = fresh.m3u8Url;
-      _headers = fresh.headers;
-      _currentUpstream = newBase;
-      for (final entry in _byPath.entries.toList()) {
-        final route = entry.value;
-        final rebound = _rebind(route.upstream, oldBase, newBase);
-        _byPath[entry.key] = _Route(
-          upstream: rebound,
-          playlist: route.playlist,
-          contentType: route.contentType,
-        );
-      }
-      _byUpstream.clear();
-      for (final entry in _byPath.entries) {
-        _byUpstream[entry.value.upstream.toString()] = entry.key;
-      }
-      _playlists.clear();
-      debugPrint('HLS proxy re-resolved stream; routes rebound');
-    } catch (error) {
-      debugPrint('HLS proxy re-resolve failed: $error');
+    final fresh = await resolver();
+    if (_server == null || (_cancel?.isCancelled ?? false)) return;
+    _headers = fresh.headers;
+
+    // CDNs sign EACH file with its own token (same param name, different
+    // value). A fresh master URL alone cannot refresh a segment's token.
+    // Re-fetch the fresh playlists and adopt their per-file URIs, matched by
+    // path, while keeping the STABLE local paths mpv has already cached.
+    final freshByPath = await _freshUrisByPath(fresh.m3u8Url);
+    for (final entry in _byPath.entries.toList()) {
+      final replacement = freshByPath[entry.value.upstream.path];
+      if (replacement == null) continue;
+      _byPath[entry.key] = _Route(
+        upstream: replacement,
+        playlist: entry.value.playlist,
+        contentType: entry.value.contentType,
+      );
     }
-  }
-
-  /// Base URI of a stream URL: everything before the master playlist file.
-  static Uri _routeBase(Uri? stream) {
-    if (stream == null) return Uri.parse('https://unknown/');
-    final segments = stream.pathSegments.toList()..removeLast();
-    return stream.replace(pathSegments: segments, query: '');
-  }
-
-  static Uri _rebind(Uri old, Uri oldBase, Uri newBase) {
-    final relative = oldBase.path.isEmpty
-        ? old.path
-        : old.path.startsWith(oldBase.path)
-        ? old.path.substring(oldBase.path.length)
-        : old.path;
-    final path = newBase.path.replaceFirst(RegExp(r'/[^/]+$'), '') + relative;
-    // Media CDN tokens live in the query string. Carry the fresh master
-    // playlist's token over so the retried segment/key does not 403 again.
-    return newBase.replace(path: path, query: newBase.query);
-  }
-
-  Future<List<int>> _loadPlaylist(Uri upstream, CancelToken cancel) async {
-    final bytes = await _fetch(
-      upstream,
-      _headers,
-      cancel,
-    ).timeout(_upstreamTimeout);
-    final text = utf8.decode(bytes, allowMalformed: true);
-    if (!text.contains('#EXTM3U')) {
-      throw const FormatException('Not an HLS playlist');
+    _byUpstream.clear();
+    for (final entry in _byPath.entries) {
+      _byUpstream[entry.value.upstream.toString()] = entry.key;
     }
-    return _rewrite(text, upstream);
+    _playlists.clear();
+    _playlistCachedAt.clear();
+    debugPrint('HLS proxy re-resolved stream; ${freshByPath.length} fresh '
+        'routes adopted');
+  }
+
+  /// Fetches the freshly resolved master + media playlists (raw, no recursive
+  /// recovery) and returns a path -> URI map of every referenced resource.
+  Future<Map<String, Uri>> _freshUrisByPath(Uri master) async {
+    final result = <String, Uri>{};
+    final toFetch = <Uri>[master];
+    final seen = <String>{};
+    while (toFetch.isNotEmpty && seen.length < 16) {
+      final uri = toFetch.removeAt(0);
+      final key = uri.toString();
+      if (!seen.add(key)) continue;
+      final bytes = await _fetch(
+        uri,
+        _headers,
+        _cancel!,
+      ).timeout(_upstreamTimeout);
+      final text = utf8.decode(bytes, allowMalformed: true);
+      for (final raw in text.split('\n')) {
+        final line = raw.trim();
+        if (line.isEmpty || line.startsWith('#')) continue;
+        final resolved = uri.resolve(line);
+        result[resolved.path] = resolved;
+        if (line.toLowerCase().contains('.m3u8')) toFetch.add(resolved);
+      }
+    }
+    return result;
   }
 
   List<int> _rewrite(String text, Uri base) {

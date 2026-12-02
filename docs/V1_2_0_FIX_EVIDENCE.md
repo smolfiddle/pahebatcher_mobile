@@ -177,6 +177,32 @@ Both builds used a temporary 896m Gradle heap; gradle.properties was restored
 to 1280m and Gradle daemons stopped afterwards. No new release tag for the
 v1.2.0 CI fixes; this v1.2.1 round is tagged separately.
 
+### Seek failure fix (2026-12-02, branch fix/pbm-1.2.2-seek-recovery)
+
+A four-subagent TAM audit traced "plays, stops on seek" to one primary defect:
+a real CDN 403 is converted by the WebView media bridge into an exception
+before any body is available, so the proxy's body-based `_looksExpired` was
+never reached and its re-resolve was dead code — mpv received a bare 502 and
+(`seg_max_retry=0`) stopped. Fixed:
+
+- `HlsFetchException` carries the HTTP status; the stream provider converts
+  `NetworkException('HTTP 403 ...')` into it, so a 403 is observable to the
+  proxy. Status is now the primary expiry signal; the body heuristic is a
+  secondary path with no length cutoff.
+- `_fetchWithRecovery` re-resolves on 403/expiry and retries, bounded to two
+  attempts; it looks routes up by their STABLE local path (not upstream path).
+  A failed recovery returns a real 502 instead of serving HTML as media.
+- Re-resolve re-fetches the fresh master + media playlists and adopts their
+  **per-file** tokens by path, instead of stamping the master token on every
+  route. Playlist cache is bounded (20 s) and refreshed on reload.
+- Added seek-specific logs (method, Range, path, expiry detection, playlist
+  refresh) for device verification. No tokens or cookies are logged.
+- New tests: real 403 -> re-resolve recovery, per-file token + Range after
+  expiry, and media-CDN-403 status contract. 185 tests pass, analyzer clean.
+
+Open loop: this remains verified by unit tests only. The seek scenario must
+be device-verified with the new logs before it is declared fixed.
+
 ## Open loops
 
 - Device verification of the startup gate, poster expand, stream Stop/re-resolve,

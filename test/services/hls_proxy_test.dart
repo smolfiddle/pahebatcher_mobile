@@ -199,7 +199,67 @@ void main() {
     expect(segmentAttempts, 2);
   });
 
-  test('re-resolve carries the fresh CDN token to the retried segment',
+  test('a real CDN 403 triggers re-resolve and recovers the segment',
+      () async {
+    final client = HttpClient();
+    addTearDown(client.close);
+    var resolveCount = 0;
+    var segmentAttempts = 0;
+    final proxy = HlsProxyServer(
+      fetch: (uri, requestedHeaders, cancelToken) async {
+        if (uri.path.endsWith('index.m3u8')) {
+          return Uint8List.fromList(
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n'),
+          );
+        }
+        if (uri.path.endsWith('seg1.ts')) {
+          segmentAttempts++;
+          // A real 403 arrives as an exception with no body — the case that
+          // used to bypass re-resolve entirely and hand mpv a bare 502.
+          if (segmentAttempts == 1) {
+            throw const HlsFetchException(403, message: 'Forbidden');
+          }
+          return Uint8List.fromList([4, 5, 6]);
+        }
+        fail('unexpected upstream request: $uri');
+      },
+      resolver: () async {
+        resolveCount++;
+        return StreamInfo(
+          m3u8Url: Uri.parse(
+            'https://cdn.example.com/show/index.m3u8?token=fresh',
+          ),
+          audio: AudioVariant.sub,
+          headers: {'User-Agent': 'Fresh UA', 'Referer': 'https://kwik.si/f'},
+          resolvedAt: DateTime.now(),
+        );
+      },
+    );
+    addTearDown(proxy.stop);
+
+    final local = await proxy.start(
+      StreamInfo(
+        m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=old'),
+        audio: AudioVariant.sub,
+        headers: headers,
+        resolvedAt: DateTime.now(),
+      ),
+    );
+    final media = await get(client, local);
+    final segmentLine = utf8
+        .decode(media.body)
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty && !line.startsWith('#'));
+    final segment = await get(client, Uri.parse(segmentLine));
+
+    expect(segment.response.statusCode, HttpStatus.ok);
+    expect(segment.body, [4, 5, 6]);
+    expect(resolveCount, 1);
+    expect(segmentAttempts, 2);
+  });
+
+  test('re-resolve uses the fresh playlist token, not the master token',
       () async {
     final client = HttpClient();
     addTearDown(client.close);
@@ -216,7 +276,8 @@ void main() {
       fetch: (uri, requestedHeaders, cancelToken) async {
         if (uri.path.endsWith('index.m3u8')) {
           return Uint8List.fromList(
-            utf8.encode('#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n'),
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\n'
+                'seg1.ts?token=seg-fresh\n#EXT-X-ENDLIST\n'),
           );
         }
         if (uri.path.endsWith('seg1.ts')) {
@@ -255,7 +316,71 @@ void main() {
     expect(segment.response.statusCode, HttpStatus.ok);
     expect(segment.body, [9, 8, 7]);
     expect(segmentQueries, hasLength(2));
-    expect(segmentQueries.last, 'token=fresh-token');
+    // The CDN signs each file independently; the segment's fresh token comes
+    // from the freshly fetched playlist, never from the master playlist.
+    expect(segmentQueries.last, 'token=seg-fresh');
+  });
+
+  test('re-resolve preserves per-file token and serves a range after expiry',
+      () async {
+    final client = HttpClient();
+    addTearDown(client.close);
+    final queries = <String>[];
+    final proxy = HlsProxyServer(
+      fetch: (uri, requestedHeaders, cancelToken) async {
+        if (uri.path.endsWith('index.m3u8')) {
+          return Uint8List.fromList(
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\n'
+                'seg1.ts?token=seg-one\n#EXT-X-ENDLIST\n'),
+          );
+        }
+        if (uri.path.endsWith('seg1.ts')) {
+          queries.add(uri.query);
+          if (queries.length == 1) {
+            throw const HlsFetchException(403);
+          }
+          return Uint8List.fromList([10, 11, 12, 13, 14]);
+        }
+        fail('unexpected upstream request: $uri');
+      },
+      resolver: () async => StreamInfo(
+        m3u8Url: Uri.parse(
+          'https://cdn.example.com/show/index.m3u8?token=master-fresh',
+        ),
+        audio: AudioVariant.sub,
+        headers: {'User-Agent': 'Fresh UA', 'Referer': 'https://kwik.si/f'},
+        resolvedAt: DateTime.now(),
+      ),
+    );
+    addTearDown(proxy.stop);
+
+    final local = await proxy.start(
+      StreamInfo(
+        m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=old'),
+        audio: AudioVariant.sub,
+        headers: headers,
+        resolvedAt: DateTime.now(),
+      ),
+    );
+    final media = await get(client, local);
+    final segmentLine = utf8
+        .decode(media.body)
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty && !line.startsWith('#'));
+    // A seek lands on a previously-unfetched segment with a Range request.
+    final ranged = await get(
+      client,
+      Uri.parse(segmentLine),
+      range: 'bytes=1-3',
+    );
+
+    expect(ranged.response.statusCode, HttpStatus.partialContent);
+    expect(ranged.body, [11, 12, 13]);
+    expect(queries, hasLength(2));
+    // The CDN signed the segment with 'seg-one'; only a session-scoped token
+    // should be refreshed from the master, never the file's own token.
+    expect(queries.last, 'token=seg-one');
   });
 
   test('fetches segment requests concurrently', () async {

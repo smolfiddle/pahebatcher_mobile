@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/errors.dart';
@@ -9,6 +10,20 @@ import '../../services/hls_proxy.dart';
 import '../../services/stream_keep_alive.dart';
 import '../../services/stream_session.dart';
 import 'network_providers.dart';
+
+/// Recovers an HTTP status from the wrapped errors the HTTP client throws.
+/// `NetworkException('HTTP 403 for ...')` is the real CDN-403 path; a raw
+/// DioException is kept for completeness.
+int _httpStatusOf(Object error) {
+  if (error is DioException) return error.response?.statusCode ?? 0;
+  if (error is NetworkException) {
+    final match = RegExp(r'HTTP (\d+)').firstMatch(error.message);
+    if (match != null) return int.tryParse(match.group(1)!) ?? 0;
+    final cause = error.cause;
+    if (cause is DioException) return cause.response?.statusCode ?? 0;
+  }
+  return 0;
+}
 
 /// One loopback HLS proxy for the app. It is deliberately not auto-disposed:
 /// the external player keeps requesting playlists and segments after the
@@ -19,17 +34,35 @@ final hlsProxyProvider = Provider<HlsProxyServer>((ref) {
   final keepAlive = StreamKeepAlive();
   final proxy = HlsProxyServer(
     fetch: (uri, headers, cancelToken) async {
-      final response = await http.getBytes(
-        uri,
-        userAgent: headers['User-Agent'],
-        referer: headers['Referer'],
-        cancelToken: cancelToken,
-      );
-      final data = response.data;
-      if (data == null || data.isEmpty) {
-        throw NetworkException('Empty payload from ${uri.host}');
+      try {
+        final response = await http.getBytes(
+          uri,
+          userAgent: headers['User-Agent'],
+          referer: headers['Referer'],
+          cancelToken: cancelToken,
+        );
+        final data = response.data;
+        if (data == null || data.isEmpty) {
+          throw NetworkException('Empty payload from ${uri.host}');
+        }
+        return data is Uint8List ? data : Uint8List.fromList(data);
+      } on AppException catch (error) {
+        // pahe_http_client converts a real CDN 403 into NetworkException
+        // ('HTTP 403 for ...'), not a DioException. Recover the status so the
+        // proxy can re-resolve; the media bridge throws before any body is
+        // available, so status is the only reliable signal.
+        final status = _httpStatusOf(error);
+        if (status >= 400) {
+          throw HlsFetchException(status, message: error.message);
+        }
+        rethrow;
+      } on DioException catch (error) {
+        final status = error.response?.statusCode ?? 0;
+        if (status >= 400) {
+          throw HlsFetchException(status, message: error.message);
+        }
+        rethrow;
       }
-      return data is Uint8List ? data : Uint8List.fromList(data);
     },
     onStarted: (stream) => keepAlive.start(stream.title ?? 'episode'),
     onStopped: keepAlive.stop,
