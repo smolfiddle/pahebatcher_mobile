@@ -203,6 +203,31 @@ never reached and its re-resolve was dead code — mpv received a bare 502 and
 Open loop: this remains verified by unit tests only. The seek scenario must
 be device-verified with the new logs before it is declared fixed.
 
+### v1.2.2 build receipts (2026-12-02)
+
+```
+$ flutter analyze
+No issues found! (8.8s)
+
+$ flutter test
+00:19 +185: All tests passed!
+
+$ flutter build apk --debug --target-platform android-arm64
+✓ Built app-debug.apk (46.9s)
+
+$ flutter build apk --release --target-platform android-arm64
+✓ Built app-release.apk (24.0MB, 165.2s)
+
+$ tool/package_apk.sh debug arm64 && tool/package_apk.sh release arm64
+dist/PaheBatcher-Mobile-v1.2.2-arm64-{debug,release}.apk
+```
+
+Release SHA-256: 37c652d55d964cdd7fc0b543f7b56ace1a594a8a6950bc4a589f22e567d9d78a
+Debug SHA-256: 4d25d950d9602c722839016d62afe1d7f435fb936a2cac672ff4583c30ae8021
+
+Both builds used a temporary 896m Gradle heap; the daemon was stopped and
+gradle.properties restored to 1280m afterwards.
+
 ## Open loops
 
 - Device verification of the startup gate, poster expand, stream Stop/re-resolve,
