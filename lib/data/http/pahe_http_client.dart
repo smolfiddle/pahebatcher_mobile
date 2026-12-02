@@ -250,7 +250,10 @@ class PaheHttpClient {
         if (CancelToken.isCancel(error)) rethrow;
         final status = error.response?.statusCode;
         if (kDebugMode && status == 403) {
-          final body = error.response?.data?.toString() ?? '';
+          final raw = error.response?.data;
+          final body = raw is List<int>
+              ? utf8.decode(raw, allowMalformed: true)
+              : raw?.toString() ?? '';
           debugPrint(
             'PaheHTTP 403 body: '
             '${body.length > 200 ? body.substring(0, 200) : body}',

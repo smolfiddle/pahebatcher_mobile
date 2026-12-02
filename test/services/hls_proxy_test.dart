@@ -154,8 +154,10 @@ void main() {
     final proxy = HlsProxyServer(
       fetch: (uri, requestedHeaders, cancelToken) async {
         if (uri.path.endsWith('index.m3u8')) {
+          final segToken = uri.query == 'token=old' ? 'seg-old' : 'seg-fresh';
           return Uint8List.fromList(
-            utf8.encode('#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n'),
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\n'
+                'seg1.ts?token=$segToken\n#EXT-X-ENDLIST\n'),
           );
         }
         if (uri.path.endsWith('seg1.ts')) {
@@ -208,8 +210,10 @@ void main() {
     final proxy = HlsProxyServer(
       fetch: (uri, requestedHeaders, cancelToken) async {
         if (uri.path.endsWith('index.m3u8')) {
+          final segToken = uri.query == 'token=old' ? 'seg-old' : 'seg-fresh';
           return Uint8List.fromList(
-            utf8.encode('#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n'),
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\n'
+                'seg1.ts?token=$segToken\n#EXT-X-ENDLIST\n'),
           );
         }
         if (uri.path.endsWith('seg1.ts')) {
@@ -275,9 +279,10 @@ void main() {
     final proxy = HlsProxyServer(
       fetch: (uri, requestedHeaders, cancelToken) async {
         if (uri.path.endsWith('index.m3u8')) {
+          final segToken = uri.query == 'token=old-token' ? 'seg-old' : 'seg-fresh';
           return Uint8List.fromList(
             utf8.encode('#EXTM3U\n#EXTINF:4.0,\n'
-                'seg1.ts?token=seg-fresh\n#EXT-X-ENDLIST\n'),
+                'seg1.ts?token=$segToken\n#EXT-X-ENDLIST\n'),
           );
         }
         if (uri.path.endsWith('seg1.ts')) {
@@ -319,6 +324,7 @@ void main() {
     // The CDN signs each file independently; the segment's fresh token comes
     // from the freshly fetched playlist, never from the master playlist.
     expect(segmentQueries.last, 'token=seg-fresh');
+    expect(segmentQueries.first, 'token=seg-old');
   });
 
   test('re-resolve preserves per-file token and serves a range after expiry',
@@ -329,9 +335,10 @@ void main() {
     final proxy = HlsProxyServer(
       fetch: (uri, requestedHeaders, cancelToken) async {
         if (uri.path.endsWith('index.m3u8')) {
+          final segToken = uri.query == 'token=old' ? 'seg-one' : 'seg-two';
           return Uint8List.fromList(
             utf8.encode('#EXTM3U\n#EXTINF:4.0,\n'
-                'seg1.ts?token=seg-one\n#EXT-X-ENDLIST\n'),
+                'seg1.ts?token=$segToken\n#EXT-X-ENDLIST\n'),
           );
         }
         if (uri.path.endsWith('seg1.ts')) {
@@ -380,7 +387,113 @@ void main() {
     expect(queries, hasLength(2));
     // The CDN signed the segment with 'seg-one'; only a session-scoped token
     // should be refreshed from the master, never the file's own token.
-    expect(queries.last, 'token=seg-one');
+    expect(queries.last, 'token=seg-two');
+  });
+
+  test('a stalled segment is recovered by re-resolution', () async {
+    final client = HttpClient();
+    addTearDown(client.close);
+    var resolveCount = 0;
+    var segmentAttempts = 0;
+    final proxy = HlsProxyServer(
+      fetch: (uri, requestedHeaders, cancelToken) async {
+        if (uri.path.endsWith('index.m3u8')) {
+          final segToken = uri.query == 'token=1' ? 'seg-1' : 'seg-2';
+          return Uint8List.fromList(
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\n'
+                'seg1.ts?token=$segToken\n#EXT-X-ENDLIST\n'),
+          );
+        }
+        if (uri.path.endsWith('seg1.ts')) {
+          segmentAttempts++;
+          if (segmentAttempts == 1) {
+            // A stall at the token boundary: the proxy's 20 s timeout wins,
+            // but recovery must still re-resolve instead of giving up.
+            throw TimeoutException('upstream stalled');
+          }
+          return Uint8List.fromList([7, 7, 7]);
+        }
+        fail('unexpected upstream request: $uri');
+      },
+      resolver: () async {
+        resolveCount++;
+        return StreamInfo(
+          m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=2'),
+          audio: AudioVariant.sub,
+          headers: {'User-Agent': 'Fresh UA', 'Referer': 'https://kwik.si/f'},
+          resolvedAt: DateTime.now(),
+        );
+      },
+    );
+    addTearDown(proxy.stop);
+
+    final local = await proxy.start(
+      StreamInfo(
+        m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=1'),
+        audio: AudioVariant.sub,
+        headers: headers,
+        resolvedAt: DateTime.now(),
+      ),
+    );
+    final media = await get(client, local);
+    final segmentLine = utf8
+        .decode(media.body)
+        .split('\n')
+        .map((line) => line.trim())
+        .firstWhere((line) => line.isNotEmpty && !line.startsWith('#'));
+    final segment = await get(client, Uri.parse(segmentLine));
+
+    expect(segment.response.statusCode, HttpStatus.ok);
+    expect(segment.body, [7, 7, 7]);
+    expect(resolveCount, 1);
+  });
+
+  test('master playlist route is refreshed on re-resolve', () async {
+    final client = HttpClient();
+    addTearDown(client.close);
+    final masterQueries = <String>[];
+    var masterFetches = 0;
+    final proxy = HlsProxyServer(
+      fetch: (uri, requestedHeaders, cancelToken) async {
+        if (uri.path.endsWith('index.m3u8')) {
+          masterQueries.add(uri.query);
+          masterFetches++;
+          // The master token expires on its first refresh; recovery must
+          // rebind the root route itself, not only the segment routes.
+          if (masterFetches == 2) {
+            throw const HlsFetchException(403);
+          }
+          return Uint8List.fromList(
+            utf8.encode('#EXTM3U\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n'),
+          );
+        }
+        if (uri.path.endsWith('seg1.ts')) return Uint8List.fromList([1]);
+        fail('unexpected upstream request: $uri');
+      },
+      resolver: () async => StreamInfo(
+        m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=2'),
+        audio: AudioVariant.sub,
+        headers: {'User-Agent': 'Fresh UA', 'Referer': 'https://kwik.si/f'},
+        resolvedAt: DateTime.now(),
+      ),
+    );
+    addTearDown(proxy.stop);
+
+    final local = await proxy.start(
+      StreamInfo(
+        m3u8Url: Uri.parse('https://cdn.example.com/show/index.m3u8?token=1'),
+        audio: AudioVariant.sub,
+        headers: headers,
+        resolvedAt: DateTime.now(),
+      ),
+    );
+    // Wait past the 20 s playlist TTL so the next request re-fetches the
+    // master, hits the 403, re-resolves and rebinds the root route.
+    await Future<void>.delayed(HlsProxyServer.playlistCacheTtl +
+        const Duration(milliseconds: 30));
+    final refreshed = await get(client, local);
+    expect(refreshed.response.statusCode, HttpStatus.ok);
+    expect(masterQueries, contains('token=2'));
   });
 
   test('fetches segment requests concurrently', () async {

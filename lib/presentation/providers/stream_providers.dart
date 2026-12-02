@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/errors.dart';
@@ -52,6 +52,12 @@ final hlsProxyProvider = Provider<HlsProxyServer>((ref) {
         // proxy can re-resolve; the media bridge throws before any body is
         // available, so status is the only reliable signal.
         final status = _httpStatusOf(error);
+        if (kDebugMode) {
+          debugPrint(
+            'HLS fetch ${uri.host}${uri.path} '
+            'appError=${error.runtimeType} status=$status',
+          );
+        }
         if (status >= 400) {
           throw HlsFetchException(status, message: error.message);
         }

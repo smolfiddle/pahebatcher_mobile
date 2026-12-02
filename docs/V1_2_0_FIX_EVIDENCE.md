@@ -228,6 +228,42 @@ Debug SHA-256: 4d25d950d9602c722839016d62afe1d7f435fb936a2cac672ff4583c30ae8021
 Both builds used a temporary 896m Gradle heap; the daemon was stopped and
 gradle.properties restored to 1280m afterwards.
 
+### 1:01 stop investigation and proactive refresh (2026-12-02, branch fix/pbm-1.2.3-token-refresh)
+
+The user reported playback stops at ~1:01 (not only on seek). A three-subagent
+TAM review found the ~60 s boundary is the CDN stream token lifetime, and that
+v1.2.2's reactive recovery had code-verifiable bail-outs:
+
+- the master/root playlist route was never rebound (`_freshUrisByPath` only
+  recorded resources referenced inside playlists);
+- a plain upstream `TimeoutException` skipped re-resolve entirely;
+- the resolver was unbounded (two site WebView fetches, each up to 60 s x 5
+  retries) and could stall the whole player wave;
+- `_freshUrisByPath` aborted all recovery on one bad playlist fetch;
+- only two retry attempts, and a path-rotated CDN left the old URL in place.
+
+Fixes on this branch:
+
+- **Proactive token refresh every 40 s** while a stream is active — tokens are
+  renewed before the ~60 s expiry, so linear playback no longer reaches a
+  dead token. Reactive recovery stays as the fallback.
+- root route is now included in the fresh URI map; path-rotation fallback
+  rebases onto the fresh master while keeping each file's own query;
+- `TimeoutException` now triggers re-resolve; attempts raised to 3;
+- the resolver is bounded to 15 s and bad fresh playlists are skipped so one
+  failure cannot abort the whole recovery;
+- diagnostic logs: decoded 403 body, status conversion, and whether a rebound
+  actually changed the upstream (local filename only — never tokens/cookies).
+
+New tests: stall recovery via re-resolve, master-route refresh, plus the
+existing 403/per-file-token/Range suite (all fakes now rotate per-file tokens
+on re-resolve, modelling the real CDN). 187 tests pass, analyzer clean.
+
+Open loop: still unit-test-only. If the 1:01 stop persists, capture the
+`HLS proxy ...` / `PaheHTTP ...` logs around the stop (see the device plan in
+the v1.2.2 notes) — the new `rebound ... changed=` line settles whether a
+fresh token was actually adopted.
+
 ## Open loops
 
 - Device verification of the startup gate, poster expand, stream Stop/re-resolve,
