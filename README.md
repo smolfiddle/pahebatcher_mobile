@@ -28,7 +28,7 @@
 | **Resume** | Interrupted downloads continue from the last verified segment, never from zero. |
 | **Queue control** | Pause all, resume all, retry failed; the pause survives a restart. |
 | **No accidental re-downloads** | Dedupe follows the series, not AnimePahe's rotating session ID, and checks the public Downloads folder before starting. |
-| **Streaming** | Tokenized loopback HLS proxy → mpv. Backpressured writes, automatic re-resolve when a CDN token expires, and a Stop control. |
+| **Streaming** | Tokenized loopback HLS proxy → mpv. Backpressured writes, automatic re-resolve when a CDN token expires, and a Stop control. Keep PaheBatcher in a floating window while mpv plays. |
 | **Watchlist check** | Check now re-scans saved series, queues only missing episodes, remembers deletions, and never re-downloads a file that is already present. |
 | **Browser check up front** | On first launch the app offers to solve the Cloudflare check (or enter a cookie manually). Skip it and use offline features; core actions re-offer it. |
 | **Posters** | Series posters are read from the downloaded `poster.jpg` beside the episodes; tap the detail-page poster to expand it. |
@@ -129,6 +129,9 @@ new in v1.2.0 and not shown here yet.
 - Backpressured segment writes and a bounded upstream timeout.
 - Foreground mediaPlayback service while the external player is foreground.
 - mpv is the supported HLS player; VLC and NextPlayer stall on the proxy.
+- Playback setup: put PaheBatcher in a floating window, then open mpv and pick
+  an episode there. Keeping the app visible alongside the player lets the
+  proxy keep serving segments for the whole episode.
 
 ### Library
 
@@ -205,7 +208,9 @@ human gate; the current project uses the existing debug signing config.
 4. Open **Downloads** to watch progress. Use the menu for queue-wide actions;
    tap a series for per-episode control.
 5. Tap a completed episode to open it, or use **Stream** on the detail page to
-   open mpv.
+   open mpv. For streaming, first put PaheBatcher in a floating window, then
+   switch to mpv and pick the episode there — the app stays beside the player
+   so the proxy can serve segments throughout playback.
 
 ### Where files go
 
