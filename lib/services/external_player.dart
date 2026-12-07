@@ -29,9 +29,10 @@ class ExternalPlayer {
     return _open('open', uri, 'No player handled the file');
   }
 
-  /// Hands a local HLS proxy URL to mpv. mpv is the only supported stream
-  /// player; other players stall or reject the proxy stream (spec 8.4
-  /// amendment, 2026-10-20).
+  /// Hands a local HLS proxy URL to mpv when installed, else to the
+  /// Android player chooser (spec 8.4 amendments 2026-10-20 / 2026-12-07).
+  /// mpv remains preferred because it is the tested proxy player; the
+  /// chooser fallback only runs when mpv is absent.
   Future<PlayerOpenResult> openStream(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {

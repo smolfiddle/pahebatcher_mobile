@@ -36,6 +36,15 @@
 Download the latest APK from
 [GitHub releases](https://github.com/smolfiddle/pahebatcher_mobile/releases/latest).
 
+**Which file do I install?** Only this one:
+`PaheBatcher-Mobile-vX.Y.Z-arm64.apk` (~24 MB; older releases name it
+`...-arm64-release.apk`). The other files are not for installing:
+
+- `...-arm64-debug.apk` (~96 MB) is the unoptimized developer build.
+  Releases attach it as build evidence — ignore it.
+- `....sha256` files are text checksums used to verify a download.
+  They are not installable either.
+
 ---
 
 ## Screenshots
@@ -128,7 +137,9 @@ new in v1.2.0 and not shown here yet.
 - External mpv playback through a tokenized loopback HLS proxy.
 - Backpressured segment writes and a bounded upstream timeout.
 - Foreground mediaPlayback service while the external player is foreground.
-- mpv is the supported HLS player; VLC and NextPlayer stall on the proxy.
+- mpv is the preferred, tested HLS player and is tried first. When mpv is
+  not installed, streaming falls back to the Android player chooser (VLC,
+  Next Player, Kee Player, …); those players' proxy behavior can vary.
 - Playback setup: put PaheBatcher in a floating window, then open mpv and pick
   an episode there. Keeping the app visible alongside the player lets the
   proxy keep serving segments for the whole episode.
@@ -191,7 +202,7 @@ A release build uses the same helper:
 
     flutter build apk --release --target-platform android-arm64
     tool/package_apk.sh release arm64
-    # dist/PaheBatcher-Mobile-*-arm64-release.apk
+    # dist/PaheBatcher-Mobile-*-arm64.apk
 
 The helper writes a SHA-256 sidecar next to the APK. Release signing remains a
 human gate; the current project uses the existing debug signing config.
@@ -201,15 +212,17 @@ human gate; the current project uses the existing debug signing config.
 ## Quick start
 
 1. **Search** a title (or pick a recent search), then open the series.
-2. Check the **SUB/DUB** chips; the detail page shows what the play page
-   actually offers.
+2. On the detail page, tap the **SUB/DUB** chips to pick this series' audio
+   (the chips show what the play page actually offers; the choice defaults
+   to your Settings audio and does not change it).
 3. Tap **Download all (SUB)** for the season, or **Range** for selected
    episodes. Individual episodes use the download icon on each row.
 4. Open **Downloads** to watch progress. Use the menu for queue-wide actions;
    tap a series for per-episode control.
 5. Tap a completed episode to open it, or use **Stream** on the detail page to
-   open mpv. For streaming, first put PaheBatcher in a floating window, then
-   switch to mpv and pick the episode there — the app stays beside the player
+   open your player (mpv when installed, otherwise the Android chooser). For
+   streaming, first put PaheBatcher in a floating window, then switch to the
+   player and pick the episode there — the app stays beside the player
    so the proxy can serve segments throughout playback.
 
 ### Where files go
@@ -268,8 +281,9 @@ build and an IDE are open. Stop daemons when switching variants:
 
 ## Known limitations
 
-- **External player only.** In-app playback is descoped; mpv is the supported
-  HLS player.
+- **External player only.** In-app playback is descoped; mpv is the preferred
+  HLS player (other players are offered via the system chooser when mpv is
+  absent).
 - **Some releases still fail** with Cloudflare clearance required or
   Could not unpack Kwik page. The page auto-retry and Retry failed give them
   another run; a clearance failure still needs the in-app browser check.

@@ -65,11 +65,13 @@ void main() {
     expect(openedLocation, 'https://cdn.example.com/master.m3u8');
   });
 
-  test('reports a missing mpv install', () async {
+  test('reports when no stream player is installed at all', () async {
+    // Native side: pinned mpv intent not found AND chooser not found.
+    // The Dart layer only surfaces the message.
     messenger.setMockMethodCallHandler(channel, (call) async {
       throw PlatformException(
         code: 'player_missing',
-        message: 'Install mpv to stream',
+        message: 'Install mpv or another video player to stream',
       );
     });
 
@@ -78,7 +80,7 @@ void main() {
     );
 
     expect(result.ok, isFalse);
-    expect(result.message, 'Install mpv to stream');
+    expect(result.message, 'Install mpv or another video player to stream');
   });
 
   test('rejects a non-HTTP stream URL without calling the channel', () async {

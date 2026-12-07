@@ -439,6 +439,15 @@ failed tasks with a fresh auto-retry budget. Task-level auto-retry SHALL
 re-queue only transient network failures (max 3, 10/20/40 s) and SHALL be
 suppressed while the queue is paused.
 
+**Amendment 2026-12-07 (user-feedback fix round).** When a play page exposes
+no resolution menu, a single distinct Kwik link SHALL resolve at the feed
+release's audio (the episode's only offer). Several distinct unlabeled Kwik
+links SHALL fail with AudioUnavailable rather than downloading an arbitrary
+link under the requested audio's label (reported: DUB requested, SUB
+downloaded). The watchlist check SHALL inherit audio from AppConfig at check
+time (per the 2026-12-01 §6.8 amendment) and queue that audio's release when
+the episode offers it.
+
 **Amendment 2026-11-11 (v1.1.2 fix round).** Dedupe SHALL be stable across
 AnimePahe session-ID rotation: the library identity is the sanitized series
 title plus episode, audio and edition, not the rotating `animeSessionId`.
@@ -840,6 +849,17 @@ fail on the proxy stream. If mpv is not installed, the app SHALL report that
 mpv is required and stop the proxy. Playing downloaded files keeps the Android
 chooser. This narrows the earlier chooser sentence for streams only.
 
+**Amendment 2026-12-07 (user-feedback fix round, supersedes the "mpv required" sentence
+of the 2026-10-20 stream-player amendment).** Streaming SHALL launch mpv
+first; only when the pinned mpv intent finds no handler SHALL it fall back
+to the Android chooser for `video/*`, so devices with VLC / Next Player /
+Kee Player but no mpv can stream. If neither resolves, the app SHALL report
+that no player is available and stop the proxy. Rationale: mpv remains the
+tested proxy player and is unreachable-by-fallback on mpv-installed
+devices; mpv-absent devices previously dead-ended. Risk: non-mpv players
+vary in loopback HLS handling. Downloaded-file playback keeps the chooser
+(unchanged).
+
 **Amendment 2026-11-03 (proxy backpressure).** The loopback proxy SHALL write
 response bodies with `addStream` (backpressure), never a synchronous multi-MB
 `add`. A synchronous `add` of a segment could block the proxy isolate while the
@@ -1013,6 +1033,15 @@ removed. Opening the Anime
 Detail screen or a local series page SHALL automatically re-queue that
 series' failed episodes once, unless the queue is manually paused; the
 repository's per-task auto-retry remains the in-page retry path.
+
+**Amendment 2026-12-07 (user-feedback fix round).** When a series offers
+more than one audio, the Anime Detail header audio chips SHALL be
+selectable. The per-series choice defaults to the configured audio, is not
+persisted to Settings, and SHALL drive Download all, the Range dialog's
+preselected audio, the multi-select queue, the single-episode download
+dialog's preselection, and Stream. The system navigation bar SHALL be
+painted with the in-app NavigationBar color with contrast enforcement off
+(Android 12 rendered it black; reported on Moto Edge S).
 
 #### 9.3 Branding
 

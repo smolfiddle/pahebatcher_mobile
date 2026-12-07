@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/app.dart';
@@ -128,6 +129,32 @@ void main() {
     expect(find.text('Downloads'), findsWidgets);
     expect(find.text('Watchlist'), findsWidgets);
     expect(find.text('Settings'), findsWidgets);
+  });
+
+  testWidgets('system navigation bar matches the app navigation bar color', (
+    tester,
+  ) async {
+    repository.config = const AppConfig(onboardingSeen: true);
+    await pumpApp(tester);
+
+    // The Android gesture-bar area must take the in-app NavigationBar
+    // color (2026-12-07 report: black strip under the tabs on Android 12),
+    // with contrast enforcement off so Android adds no dark scrim.
+    // MaterialApp installs its own overlay region; ours is the one that
+    // actually sets a system navigation bar color.
+    final region = tester
+        .widgetList<AnnotatedRegion<SystemUiOverlayStyle>>(
+          find.byType(AnnotatedRegion<SystemUiOverlayStyle>),
+        )
+        .singleWhere(
+          (candidate) => candidate.value.systemNavigationBarColor != null,
+        );
+    final barColor = NavigationBarTheme.of(
+      tester.element(find.byType(NavigationBar)),
+    ).backgroundColor;
+    expect(barColor, isNotNull);
+    expect(region.value.systemNavigationBarColor, barColor);
+    expect(region.value.systemNavigationBarContrastEnforced, isFalse);
   });
 
   testWidgets('settings changes persist to the repository', (tester) async {

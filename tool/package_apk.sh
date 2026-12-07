@@ -20,7 +20,14 @@ version="$(awk '/^version:/{print $2}' pubspec.yaml | cut -d+ -f1)"
 [[ -n "$version" ]] || { echo "could not read version from pubspec.yaml" >&2; exit 1; }
 
 mkdir -p dist
-out="dist/PaheBatcher-Mobile-v${version}-${arch}-${variant}.apk"
+# The release APK drops the "-release" suffix so the file to install is the
+# obvious one next to the developer "-debug" build (user confusion report,
+# 2026-12-07). Releases before this change used the "-release" suffix.
+if [[ "$variant" == "release" ]]; then
+  out="dist/PaheBatcher-Mobile-v${version}-${arch}.apk"
+else
+  out="dist/PaheBatcher-Mobile-v${version}-${arch}-${variant}.apk"
+fi
 cp "$source_apk" "$out"
 sha256sum "$out" > "$out.sha256"
 echo "$out"

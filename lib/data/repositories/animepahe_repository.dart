@@ -356,11 +356,27 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
       isDub = chosen.isDub;
       fansub = chosen.fansub.isNotEmpty ? chosen.fansub : fansub;
     } else {
-      final fallback = kwikLinkPattern.firstMatch(html);
-      if (fallback == null) {
+      // No resolution menu: the page exposes raw Kwik links with nothing
+      // identifying their audio. Using the first link while keeping the
+      // requested label silently downloads the wrong language (user
+      // report: asked for DUB, got SUB, 2026-12-07). A single distinct
+      // link is the episode's only offer, so the feed release's audio is
+      // authoritative for it; several distinct links are unverifiable and
+      // fail honestly instead of guessing.
+      final links = kwikLinkPattern
+          .allMatches(html)
+          .map((match) => match.group(1)!)
+          .toSet();
+      if (links.isEmpty) {
         throw const ExtractionException('No Kwik link found on play page');
       }
-      kwikUrl = fallback.group(1)!;
+      if (links.length > 1) {
+        throw AudioUnavailableException(
+          'Could not verify ${release.audio.label.toUpperCase()} audio: '
+          'the play page lists several Kwik links without audio labels',
+        );
+      }
+      kwikUrl = links.single;
     }
 
     final kwikUri = Uri.parse(kwikUrl);

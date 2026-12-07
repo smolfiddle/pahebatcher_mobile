@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'presentation/providers/clearance_gate_providers.dart';
@@ -20,6 +21,25 @@ class PaheBatcherApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(Brightness.light),
       darkTheme: buildAppTheme(Brightness.dark),
+      // Paint the Android system navigation bar with the same color as the
+      // in-app NavigationBar (theme token above). Without this, Android 12
+      // renders the gesture bar area black under the tab bar. Contrast
+      // enforcement is off so Android does not add its own dark scrim
+      // behind the gesture bar in light themes.
+      builder: (context, child) {
+        final brightness = MediaQuery.platformBrightnessOf(context);
+        final scheme = buildAppTheme(brightness).colorScheme;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            systemNavigationBarColor: scheme.surfaceContainer,
+            systemNavigationBarIconBrightness: brightness == Brightness.dark
+                ? Brightness.light
+                : Brightness.dark,
+            systemNavigationBarContrastEnforced: false,
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: const _AppRoot(),
     );
   }
@@ -41,9 +61,7 @@ class _AppRoot extends ConsumerWidget {
         }
         return const HomeShell();
       },
-      loading: () => const Scaffold(
-        body: Center(child: AppLogo(height: 96)),
-      ),
+      loading: () => const Scaffold(body: Center(child: AppLogo(height: 96))),
       error: (error, stackTrace) => Scaffold(
         body: Center(child: Text('Could not load settings: $error')),
       ),

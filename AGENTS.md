@@ -43,6 +43,22 @@ Evidence: `docs/V1_2_0_FIX_EVIDENCE.md`. Post-release CI fixes pin Flutter
 forces AGP 9, which `flutter_inappwebview_android` 1.1.3 rejects. CI is green
 on `main` (run 46469974408).
 
+The 2026-12-07 user-feedback fix round (from the Reddit release thread)
+fixed: the black Android navigation-bar strip on Android 12 (system bar now
+matches the in-app NavigationBar color, contrast enforcement off); the
+downloads foreground notification showing the launcher icon as a white
+square (now the monochrome `ic_stat_download` small icon via manifest
+meta-data + `NotificationIcon`, per spec 9.3); DUB requested but SUB
+downloaded (per-series SUB/DUB selector on the detail screen, honest
+failure on unlabeled multi-link play pages, watchlist check now inherits
+AppConfig audio instead of always queueing SUB); streaming on devices
+without mpv (mpv pinned intent first, Android chooser fallback only when
+mpv is absent — spec 8.4 amendment); and release-asset confusion (release
+APKs drop the `-release` suffix from the next packaging, README now states
+which file to install). Also fixed the stale Settings About version
+(1.1.2 → 1.2.4). Evidence: `docs/FEEDBACK_FIX_EVIDENCE_2026-12-07.md`.
+Device verification on Android 12 hardware is still open.
+
 ## Non-negotiables
 
 - **Analyzer loop.** Run `flutter analyze` after every few files. Zero issues

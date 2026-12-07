@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../../domain/errors.dart';
 import '../../domain/models/anime.dart';
+import '../../domain/models/audio_variant.dart';
 import '../../domain/models/download_task.dart';
 import '../../domain/models/watchlist_entry.dart';
 import '../../domain/title_key.dart';
@@ -36,19 +37,22 @@ class WatchlistCheckSummary {
 
 /// Narrow capabilities the check needs. Keeping these as functions makes the
 /// orchestration testable without mocking the entire repository interfaces.
-typedef CheckFetchAnime = Future<AnimeDetail> Function(
-  String sessionId, {
-  int page,
-  String? titleHint,
-});
+typedef CheckFetchAnime =
+    Future<AnimeDetail> Function(
+      String sessionId, {
+      int page,
+      String? titleHint,
+    });
 typedef CheckSearch = Future<List<Anime>> Function(String query);
-typedef CheckEnqueue = Future<List<EnqueueOutcome>> Function(
-  Anime anime,
-  List<AnimeRelease> releases,
-);
+typedef CheckEnqueue =
+    Future<List<EnqueueOutcome>> Function(
+      Anime anime,
+      List<AnimeRelease> releases,
+    );
 typedef CheckWatchTask = Stream<DownloadTask> Function(String taskId);
 typedef CheckLoadWatchlist = Future<List<WatchlistEntry>> Function();
-typedef CheckSaveWatchlist = Future<void> Function(List<WatchlistEntry> entries);
+typedef CheckSaveWatchlist =
+    Future<void> Function(List<WatchlistEntry> entries);
 
 /// Foreground-only watchlist check (port spec D5). One failure must not abort
 /// the run; queue pause is never released; history is written on completion.
@@ -62,6 +66,7 @@ class WatchlistCheckService {
     required this.watchTask,
     required this.loadWatchlist,
     required this.saveWatchlist,
+    this.configuredAudio,
     DateTime Function()? clock,
     this.staleThreshold = const Duration(hours: 6),
   }) : _clock = clock ?? DateTime.now;
@@ -74,6 +79,13 @@ class WatchlistCheckService {
   final CheckWatchTask watchTask;
   final CheckLoadWatchlist loadWatchlist;
   final CheckSaveWatchlist saveWatchlist;
+
+  /// Live AppConfig audio, inherited in V1 per spec 6.8 amendment
+  /// (2026-12-01). Null in tests/direct use: the persisted per-entry
+  /// setting is the fallback. Previously neither was consulted and the
+  /// check always queued the lowest-index (SUB) release, so a profile
+  /// configured for DUB still downloaded SUB (2026-12-07).
+  final AudioVariant? Function()? configuredAudio;
 
   final DateTime Function() _clock;
   final Duration staleThreshold;
@@ -138,15 +150,21 @@ class WatchlistCheckService {
       await _fetchAll(target, entry, releases);
     }
 
-    final byNumber = <int, AnimeRelease>{};
+    // One release per episode at the inherited audio when the episode
+    // offers it; otherwise the lowest-index release (previous behavior).
+    final targetAudio = configuredAudio?.call() ?? entry.check.audio;
+    final grouped = <int, List<AnimeRelease>>{};
     for (final release in releases) {
-      final current = byNumber[release.number];
-      if (current == null || release.audio.index < current.audio.index) {
-        byNumber[release.number] = release;
-      }
+      grouped.putIfAbsent(release.number, () => []).add(release);
     }
-    final ordered = byNumber.values.toList()
-      ..sort((a, b) => a.number.compareTo(b.number));
+    final ordered = grouped.values.map((candidates) {
+      for (final candidate in candidates) {
+        if (candidate.audio == targetAudio) return candidate;
+      }
+      return candidates.reduce(
+        (a, b) => a.audio.index <= b.audio.index ? a : b,
+      );
+    }).toList()..sort((a, b) => a.number.compareTo(b.number));
 
     final existing = <int>{};
     for (final task in tasks()) {
@@ -169,10 +187,7 @@ class WatchlistCheckService {
     }
 
     if (plan.download.isNotEmpty) {
-      final outcomes = await enqueueMany(
-        target,
-        plan.download,
-      );
+      final outcomes = await enqueueMany(target, plan.download);
       for (final outcome in outcomes) {
         // Listen for every new task, paused or queued. Only the default
         // (unpaused) path used to be missed, which broke sticky deletion skip.

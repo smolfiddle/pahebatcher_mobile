@@ -108,6 +108,14 @@ class DownloadNotificationService {
     );
   }
 
+  /// Meta-data name (AndroidManifest) pointing at the monochrome download
+  /// small icon. Without it the foreground-task plugin uses the launcher
+  /// icon, which Android renders as a white square in the notification
+  /// shade (user report, 2026-12-07).
+  static const notificationIcon = NotificationIcon(
+    metaDataName: 'pahebatcher_notification_icon',
+  );
+
   /// Starts the service when needed and refreshes the notification text.
   /// Serialized through [_synchronized] (audit N7) to prevent interleaved
   /// start/stop races from unawaited listener calls.
@@ -125,9 +133,13 @@ class DownloadNotificationService {
         serviceTypes: const [ForegroundServiceTypes.dataSync],
         notificationTitle: 'PaheBatcher downloads',
         notificationText: text,
+        notificationIcon: notificationIcon,
         callback: downloadServiceStartCallback,
         notificationButtons: const [
-          NotificationButton(id: DownloadNotificationAction.pauseAll, text: 'Pause'),
+          NotificationButton(
+            id: DownloadNotificationAction.pauseAll,
+            text: 'Pause',
+          ),
           NotificationButton(
             id: DownloadNotificationAction.resumeAll,
             text: 'Resume',
@@ -168,9 +180,11 @@ class DownloadNotificationService {
         _pendingText = null;
         if (pending != null && pending != _lastText) {
           // Re-enter the operation lock so debounce cannot race stop().
-          unawaited(_synchronized(() async {
-            await _push(pending, force: true);
-          }));
+          unawaited(
+            _synchronized(() async {
+              await _push(pending, force: true);
+            }),
+          );
         }
       });
       return;
@@ -180,6 +194,7 @@ class DownloadNotificationService {
     _pendingText = null;
     final result = await FlutterForegroundTask.updateService(
       notificationText: text,
+      notificationIcon: notificationIcon,
     );
     if (result is! ServiceRequestFailure) {
       _lastUpdate = now;
@@ -195,7 +210,10 @@ class DownloadNotificationService {
         .where((task) => task.state == TaskState.downloading)
         .length;
     final queued = runnable.length - downloading;
-    final total = runnable.fold<int>(0, (sum, task) => sum + task.totalSegments);
+    final total = runnable.fold<int>(
+      0,
+      (sum, task) => sum + task.totalSegments,
+    );
     final done = runnable.fold<int>(
       0,
       (sum, task) => sum + task.completedSegments,

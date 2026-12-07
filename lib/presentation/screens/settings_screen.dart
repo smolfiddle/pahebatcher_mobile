@@ -77,7 +77,10 @@ class _SettingsBody extends ConsumerWidget {
                   : AudioVariant.sub,
             },
             onSelectionChanged: (selection) {
-              _update(ref, (current) => current.copyWith(audio: selection.first));
+              _update(
+                ref,
+                (current) => current.copyWith(audio: selection.first),
+              );
             },
           ),
         ),
@@ -135,7 +138,10 @@ class _SettingsBody extends ConsumerWidget {
             value: config.cacheTtlMinutes,
             onChanged: (value) {
               if (value == null) return;
-              _update(ref, (current) => current.copyWith(cacheTtlMinutes: value));
+              _update(
+                ref,
+                (current) => current.copyWith(cacheTtlMinutes: value),
+              );
             },
             items: const [5, 15, 30, 60]
                 .map(
@@ -196,7 +202,7 @@ class _SettingsBody extends ConsumerWidget {
               SizedBox(width: 16),
               Expanded(
                 child: Text(
-                  'PaheBatcher 1.1.2\n'
+                  'PaheBatcher 1.2.4\n'
                   'Flutter Android port of the pahebatcher CLI.',
                 ),
               ),

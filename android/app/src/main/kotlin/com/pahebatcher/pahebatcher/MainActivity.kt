@@ -202,17 +202,41 @@ class MainActivity : FlutterActivity() {
             result.error("bad_args", "Missing stream URL", null)
             return
         }
-        try {
-            val view = Intent(Intent.ACTION_VIEW).apply {
+        fun viewIntent(packageName: String?): Intent =
+            Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "video/*")
-                setPackage(MPV_PACKAGE)
+                if (packageName != null) setPackage(packageName)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            startActivity(view)
+        try {
+            // mpv stays the first choice: it is the tested player for the
+            // loopback HLS proxy (spec 8.4). Only when mpv is not installed
+            // do we fall back to the Android chooser so VLC / Next Player /
+            // Kee Player users are not stranded (user report, 2026-12-07).
+            // The fallback cannot steal the mpv path: it runs exclusively
+            // on ActivityNotFoundException from the pinned intent.
+            startActivity(viewIntent(MPV_PACKAGE))
             result.success(true)
         } catch (error: ActivityNotFoundException) {
-            result.error("player_missing", "Install mpv to stream", null)
+            try {
+                val chooser = Intent.createChooser(
+                    viewIntent(null),
+                    "Play with",
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(chooser)
+                result.success(true)
+            } catch (fallbackError: ActivityNotFoundException) {
+                result.error(
+                    "player_missing",
+                    "Install mpv or another video player to stream",
+                    null,
+                )
+            } catch (fallbackError: Exception) {
+                result.error("open_failed", fallbackError.message, null)
+            }
         } catch (error: Exception) {
             result.error("open_failed", error.message, null)
         }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/repositories/animepahe_repository.dart';
 import '../../data/repositories/watchlist_repository.dart';
 import '../../data/services/watchlist_check_service.dart';
+import 'config_providers.dart';
 import 'download_providers.dart';
 import '../../domain/title_key.dart';
 import '../../domain/models/anime.dart';
@@ -25,11 +26,14 @@ final watchlistCheckServiceProvider = FutureProvider<WatchlistCheckService>((
     search: (query) => animePahe.search(query),
     tasks: () => downloads.tasks,
     queuePaused: () => downloads.queuePaused,
-    enqueueMany: (anime, releases) =>
-        downloads.enqueueMany(anime, releases),
+    enqueueMany: (anime, releases) => downloads.enqueueMany(anime, releases),
     watchTask: (taskId) => downloads.watchTask(taskId),
     loadWatchlist: () => watchlist.load(),
     saveWatchlist: (entries) => watchlist.save(entries),
+    // V1 inherits the check audio from AppConfig (spec 6.8 amendment),
+    // read live so a Settings change applies to the next check.
+    configuredAudio: () =>
+        ref.read(configControllerProvider).valueOrNull?.audio,
   );
 });
 
@@ -69,11 +73,7 @@ class RelinkResult {
 
 class WatchlistController
     extends StateNotifier<AsyncValue<List<WatchlistEntry>>> {
-  WatchlistController(
-    this._repository,
-    this._animePahe, [
-    this._checkService,
-  ])
+  WatchlistController(this._repository, this._animePahe, [this._checkService])
     : super(const AsyncValue.loading()) {
     _load();
   }
@@ -177,7 +177,9 @@ class WatchlistController
   }
 
   /// Runs Check now for [entries] (or all when null) and refreshes state.
-  Future<WatchlistCheckSummary> checkNow({List<WatchlistEntry>? entries}) async {
+  Future<WatchlistCheckSummary> checkNow({
+    List<WatchlistEntry>? entries,
+  }) async {
     final service = _checkService;
     if (service == null) return const WatchlistCheckSummary(failed: 1);
     final targets = entries ?? state.valueOrNull ?? const <WatchlistEntry>[];
@@ -223,6 +225,8 @@ class WatchlistController
 
   static bool _is404Title(String title) {
     final low = title.toLowerCase();
-    return low.contains('404') || low.contains('oops') || low.contains('not found');
+    return low.contains('404') ||
+        low.contains('oops') ||
+        low.contains('not found');
   }
 }

@@ -58,12 +58,8 @@ class _RouteTransport implements PaheTransport {
   }
 
   @override
-  Future<Response<String>> getPageHtml(
-    Uri uri, {
-    CancelToken? cancelToken,
-  }) async {
-    throw UnimplementedError();
-  }
+  Future<Response<String>> getPageHtml(Uri uri, {CancelToken? cancelToken}) =>
+      getText(uri, cancelToken: cancelToken);
 
   @override
   Future<Response<List<int>>> getBytes(
@@ -257,6 +253,55 @@ void main() {
       ),
       throwsA(isA<ExtractionException>()),
     );
+  });
+
+  test(
+    'unlabeled multiple Kwik links fail instead of guessing audio',
+    () async {
+      const playUrl = 'https://animepahe.pw/play/anime-1/ep-1';
+      transport = _RouteTransport({
+        playUrl:
+            '<a data-src="https://kwik.si/e/aaa">a</a>'
+            '<a data-src="https://kwik.si/e/bbb">b</a>',
+      });
+      repository = build(transport);
+
+      await expectLater(
+        repository.resolveStream(
+          AnimeRelease(
+            number: 1,
+            sessionId: 'ep-1',
+            animeSessionId: 'anime-1',
+            audio: AudioVariant.dub,
+            playUrl: Uri.parse(playUrl),
+          ),
+        ),
+        throwsA(isA<AudioUnavailableException>()),
+      );
+    },
+  );
+
+  test('single unlabeled Kwik link resolves at the release audio', () async {
+    const playUrl = 'https://animepahe.pw/play/anime-1/ep-1';
+    transport = _RouteTransport({
+      playUrl: '<a data-src="https://kwik.si/e/onlyone">w</a>',
+      'https://kwik.si/e/onlyone':
+          '<script>var s = "https://cdn.example.com/master.m3u8";</script>',
+    });
+    repository = build(transport);
+
+    final stream = await repository.resolveStream(
+      AnimeRelease(
+        number: 1,
+        sessionId: 'ep-1',
+        animeSessionId: 'anime-1',
+        audio: AudioVariant.dub,
+        playUrl: Uri.parse(playUrl),
+      ),
+    );
+
+    expect(stream.audio, AudioVariant.dub);
+    expect(stream.m3u8Url.toString(), 'https://cdn.example.com/master.m3u8');
   });
 
   test('drift tripwire: unparseable items surface as ParseException', () async {

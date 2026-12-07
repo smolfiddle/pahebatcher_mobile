@@ -148,6 +148,28 @@ void main() {
     expect(tileKeys().first, 'release-ep-2');
   });
 
+  testWidgets('series audio chips switch the batch audio on the detail page', (
+    tester,
+  ) async {
+    await pumpSearch(tester);
+    await typeQuery(tester, 'naruto');
+    await tester.tap(find.byKey(const ValueKey('anime-card-anime-1')));
+    await tester.pumpAndSettle();
+
+    // Default follows AppConfig (SUB). The header chips are the per-series
+    // selector (2026-12-07 report): tapping DUB retargets Download all
+    // without changing Settings.
+    expect(find.text('Download all (SUB)'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('series-audio-dub')));
+    await tester.pump();
+
+    expect(find.text('Download all (DUB)'), findsOneWidget);
+    final chip = tester.widget<ChoiceChip>(
+      find.byKey(const ValueKey('series-audio-dub')),
+    );
+    expect(chip.selected, isTrue);
+  });
+
   testWidgets('empty results show the empty state', (tester) async {
     repository.searchResults = [];
     await pumpSearch(tester);

@@ -14,28 +14,32 @@ Anime anime([String session = 'a1']) => Anime(
   pageUrl: Uri.parse('https://animepahe.pw/anime/$session'),
 );
 
-AnimeRelease release(int number) => AnimeRelease(
-  number: number,
-  sessionId: 'ep-$number',
-  animeSessionId: 'a1',
-  audio: AudioVariant.sub,
-  playUrl: Uri.parse('https://animepahe.pw/play/a1/ep-$number'),
-);
-
-DownloadTask task(String id, int number, {TaskState state = TaskState.queued}) =>
-    DownloadTask(
-      taskId: id,
+AnimeRelease release(int number, {AudioVariant audio = AudioVariant.sub}) =>
+    AnimeRelease(
+      number: number,
+      sessionId: 'ep-$number-${audio.label}',
       animeSessionId: 'a1',
-      animeTitle: 'Naruto',
-      episodeNumber: number,
-      episodeSessionId: 'ep-$number',
+      audio: audio,
       playUrl: Uri.parse('https://animepahe.pw/play/a1/ep-$number'),
-      audio: AudioVariant.sub,
-      qualityLabel: '1080p',
-      state: state,
-      createdAt: DateTime(2026),
-      updatedAt: DateTime(2026),
     );
+
+DownloadTask task(
+  String id,
+  int number, {
+  TaskState state = TaskState.queued,
+}) => DownloadTask(
+  taskId: id,
+  animeSessionId: 'a1',
+  animeTitle: 'Naruto',
+  episodeNumber: number,
+  episodeSessionId: 'ep-$number',
+  playUrl: Uri.parse('https://animepahe.pw/play/a1/ep-$number'),
+  audio: AudioVariant.sub,
+  qualityLabel: '1080p',
+  state: state,
+  createdAt: DateTime(2026),
+  updatedAt: DateTime(2026),
+);
 
 void main() {
   late List<WatchlistEntry> stored;
@@ -46,7 +50,11 @@ void main() {
   int fetchCalls = 0;
   DateTime now = DateTime(2026);
 
-  WatchlistCheckService buildService() => WatchlistCheckService(
+  WatchlistCheckService buildService({
+    List<AnimeRelease>? feed,
+    AudioVariant? configured,
+  }) => WatchlistCheckService(
+    configuredAudio: configured == null ? null : () => configured,
     fetchAnime: (sessionId, {page = 1, titleHint}) async {
       fetchCalls++;
       if (fetchCalls > 1 && sessionId == 'a1') {
@@ -54,7 +62,7 @@ void main() {
       }
       return AnimeDetail(
         anime: anime(sessionId),
-        releases: [release(1), release(2)],
+        releases: feed ?? [release(1), release(2)],
         currentPage: 1,
         lastPage: 1,
         totalEpisodes: 2,
@@ -67,7 +75,11 @@ void main() {
       enqueued.addAll(releases);
       final made = [
         for (final r in releases)
-          task('t-${r.number}', r.number, state: paused ? TaskState.paused : TaskState.queued),
+          task(
+            't-${r.number}',
+            r.number,
+            state: paused ? TaskState.paused : TaskState.queued,
+          ),
       ];
       tasks.addAll(made);
       return [
@@ -100,19 +112,21 @@ void main() {
 
   tearDown(() => taskStream.close());
 
-  test('records history on completion for the normal (unpaused) path',
-      () async {
-    final service = buildService();
-    final summary = await service.check(stored);
+  test(
+    'records history on completion for the normal (unpaused) path',
+    () async {
+      final service = buildService();
+      final summary = await service.check(stored);
 
-    expect(summary.newQueued, 1); // episode 2 only; 1 is in history
-    expect(enqueued.map((r) => r.number), [2]);
+      expect(summary.newQueued, 1); // episode 2 only; 1 is in history
+      expect(enqueued.map((r) => r.number), [2]);
 
-    taskStream.add(task('t-2', 2, state: TaskState.completed));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+      taskStream.add(task('t-2', 2, state: TaskState.completed));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
 
-    expect(stored.single.downloadedEpisodeNumbers, {1, 2});
-  });
+      expect(stored.single.downloadedEpisodeNumbers, {1, 2});
+    },
+  );
 
   test('backfills already-present episodes into history', () async {
     tasks = [task('done-2', 2, state: TaskState.completed)];
@@ -178,6 +192,54 @@ void main() {
     final summary = await service.check(stored);
     expect(summary.failed, 1);
     expect(call, 2);
+  });
+
+  test(
+    'queues the configured DUB release when the episode offers it',
+    () async {
+      final service = buildService(
+        configured: AudioVariant.dub,
+        feed: [
+          release(1),
+          release(1, audio: AudioVariant.dub),
+          release(2),
+          release(2, audio: AudioVariant.dub),
+        ],
+      );
+      final summary = await service.check(stored);
+
+      expect(summary.newQueued, 1);
+      expect(enqueued.single.number, 2);
+      expect(enqueued.single.audio, AudioVariant.dub);
+    },
+  );
+
+  test('falls back to SUB when the episode has no DUB release', () async {
+    final service = buildService(configured: AudioVariant.dub);
+    await service.check(stored);
+
+    expect(enqueued.single.audio, AudioVariant.sub);
+  });
+
+  test('persisted entry audio is used without a live config', () async {
+    stored = [
+      WatchlistEntry(
+        anime: anime(),
+        addedAt: DateTime(2026),
+        check: const WatchlistCheckSettings(audio: AudioVariant.dub),
+        downloadedEpisodeNumbers: const {1},
+      ),
+    ];
+    final service = buildService(
+      feed: [
+        release(1),
+        release(2),
+        release(2, audio: AudioVariant.dub),
+      ],
+    );
+    await service.check(stored);
+
+    expect(enqueued.single.audio, AudioVariant.dub);
   });
 
   test('resetHistory clears downloaded numbers', () async {

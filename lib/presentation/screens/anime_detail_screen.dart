@@ -33,12 +33,42 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   final Set<String> _selected = <String>{};
   bool _selecting = false;
 
+  /// Per-series audio chosen on this screen (header chips). Null means
+  /// "follow the AppConfig default". This is intentionally not persisted:
+  /// Settings remains the global default, the chips override it for this
+  /// series only (user report, 2026-12-07: DUB had to be switched in
+  /// Settings with no on-screen selector).
+  AudioVariant? _chosenAudio;
+
   AnimeDetailState _state() => ref.watch(
     animeDetailControllerProvider((
       sessionId: widget.anime.sessionId,
       titleHint: widget.anime.title,
     )),
   );
+
+  /// Read-only variant for event handlers (ref.watch is build-only).
+  AnimeDetailState _readState() => ref.read(
+    animeDetailControllerProvider((
+      sessionId: widget.anime.sessionId,
+      titleHint: widget.anime.title,
+    )),
+  );
+
+  AudioVariant _configuredAudio() =>
+      ref.read(configControllerProvider).valueOrNull?.audio ?? AudioVariant.sub;
+
+  AudioVariant _effectiveAudio(
+    AnimeDetailState state,
+    AudioVariant configured,
+  ) {
+    final available = state.availableAudio.toSet();
+    final chosen = _chosenAudio;
+    if (chosen != null && (available.isEmpty || available.contains(chosen))) {
+      return chosen;
+    }
+    return preferredAudio(configured, available);
+  }
 
   void _toggleSelection(AnimeRelease release) {
     setState(() {
@@ -58,7 +88,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   }
 
   Future<void> _queueSelected() async {
-    final state = _state();
+    final state = _readState();
     final detail = state.detail;
     if (detail == null) return;
     final selectedNumbers = state.visibleReleases
@@ -67,10 +97,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
         .toSet();
     if (selectedNumbers.isEmpty) return;
     final available = state.availableAudio.toSet();
-    final configured =
-        ref.read(configControllerProvider).valueOrNull?.audio ??
-        AudioVariant.sub;
-    final audio = preferredAudio(configured, available);
+    final audio = _effectiveAudio(state, _configuredAudio());
     final releases = oneReleasePerEpisode(
       detail.releases,
       audio,
@@ -150,6 +177,12 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
             .valueOrNull
             ?.any((entry) => entry.matches(widget.anime)) ??
         false;
+    // Watch (not read) the config so the batch label follows a Settings
+    // change even while this screen is already built.
+    final configuredAudio =
+        ref.watch(configControllerProvider).valueOrNull?.audio ??
+        AudioVariant.sub;
+    final effectiveAudio = _effectiveAudio(state, configuredAudio);
 
     return Scaffold(
       appBar: AppBar(
@@ -177,11 +210,10 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
               icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
               onPressed: _toggleWatchlist,
             ),
-
           ],
         ],
       ),
-      body: _body(state, controller, widget.anime),
+      body: _body(state, controller, widget.anime, effectiveAudio),
     );
   }
 
@@ -189,6 +221,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     AnimeDetailState state,
     AnimeDetailController controller,
     Anime anime,
+    AudioVariant effectiveAudio,
   ) {
     final detail = state.detail;
     if (detail == null) {
@@ -206,14 +239,12 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
           anime: widget.anime,
           detail: detail,
           audioVariants: state.availableAudio,
+          selectedAudio: effectiveAudio,
+          onAudioSelected: (variant) => setState(() => _chosenAudio = variant),
         ),
         if (!_selecting)
           _BatchActionsBar(
-            audio: preferredAudio(
-              ref.read(configControllerProvider).valueOrNull?.audio ??
-                  AudioVariant.sub,
-              state.availableAudio.toSet(),
-            ),
+            audio: effectiveAudio,
             onAll: _startAll,
             onRange: _startRange,
           ),
@@ -254,6 +285,8 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
                   selecting: _selecting,
                   selected: _selected.contains(release.sessionId),
                   onToggle: () => _toggleSelection(release),
+                  preferredAudio: effectiveAudio,
+                  seriesAvailable: state.availableAudio.toSet(),
                 );
               },
             ),
@@ -264,27 +297,25 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   }
 
   Future<void> _startAll() async {
-    final state = _state();
+    final state = _readState();
     final available = state.availableAudio.toSet();
-    final configured =
-        ref.read(configControllerProvider).valueOrNull?.audio ??
-        AudioVariant.sub;
     await _loadAllThenQueue(
       context,
       ref,
       state.detail?.releases ?? const <AnimeRelease>[],
       available,
-      preferredAudio(configured, available),
+      _effectiveAudio(state, _configuredAudio()),
     );
   }
 
   Future<void> _startRange() async {
-    final state = _state();
+    final state = _readState();
     await _showRangeDialog(
       context,
       ref,
       state.detail?.releases ?? const <AnimeRelease>[],
       state.availableAudio.toSet(),
+      _effectiveAudio(state, _configuredAudio()),
     );
   }
 
@@ -325,11 +356,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
       all = newReleases;
     }
     if (!context.mounted) return;
-    await _queueMany(
-      context,
-      ref,
-      oneReleasePerEpisode(all, audio, available),
-    );
+    await _queueMany(context, ref, oneReleasePerEpisode(all, audio, available));
   }
 
   Future<void> _queueMany(
@@ -383,6 +410,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     WidgetRef ref,
     List<AnimeRelease> releases,
     Set<AudioVariant> available,
+    AudioVariant initialAudio,
   ) async {
     if (releases.isEmpty) return;
     final numbers = releases.map((release) => release.number).toSet().toList()
@@ -396,10 +424,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     final variants = offered.isEmpty
         ? const [AudioVariant.sub, AudioVariant.dub]
         : offered;
-    final configured =
-        ref.read(configControllerProvider).valueOrNull?.audio ??
-        AudioVariant.sub;
-    var audio = preferredAudio(configured, available);
+    var audio = preferredAudio(initialAudio, available);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -521,11 +546,15 @@ class _Header extends StatelessWidget {
     required this.anime,
     required this.detail,
     required this.audioVariants,
+    required this.selectedAudio,
+    required this.onAudioSelected,
   });
 
   final Anime anime;
   final AnimeDetail detail;
   final List<AudioVariant> audioVariants;
+  final AudioVariant selectedAudio;
+  final ValueChanged<AudioVariant> onAudioSelected;
 
   @override
   Widget build(BuildContext context) {
@@ -569,16 +598,26 @@ class _Header extends StatelessWidget {
                   spacing: 6,
                   children: [
                     for (final audio in audioVariants)
-                      Chip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text(audio.label.toUpperCase()),
-                        labelStyle: theme.textTheme.labelSmall,
-                        side: BorderSide(
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: 0.4,
+                      if (audioVariants.length > 1)
+                        ChoiceChip(
+                          key: ValueKey('series-audio-${audio.label}'),
+                          visualDensity: VisualDensity.compact,
+                          label: Text(audio.label.toUpperCase()),
+                          labelStyle: theme.textTheme.labelSmall,
+                          selected: audio == selectedAudio,
+                          onSelected: (_) => onAudioSelected(audio),
+                        )
+                      else
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(audio.label.toUpperCase()),
+                          labelStyle: theme.textTheme.labelSmall,
+                          side: BorderSide(
+                            color: theme.colorScheme.primary.withValues(
+                              alpha: 0.4,
+                            ),
                           ),
                         ),
-                      ),
                   ],
                 ),
               ],
@@ -631,6 +670,8 @@ class _ReleaseTile extends ConsumerWidget {
     required this.selecting,
     required this.selected,
     required this.onToggle,
+    required this.preferredAudio,
+    required this.seriesAvailable,
   });
 
   final Anime anime;
@@ -638,6 +679,8 @@ class _ReleaseTile extends ConsumerWidget {
   final bool selecting;
   final bool selected;
   final VoidCallback onToggle;
+  final AudioVariant preferredAudio;
+  final Set<AudioVariant> seriesAvailable;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -706,7 +749,13 @@ class _ReleaseTile extends ConsumerWidget {
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(subtitle),
-      trailing: _DownloadAction(anime: anime, release: release, task: task),
+      trailing: _DownloadAction(
+        anime: anime,
+        release: release,
+        task: task,
+        preferredAudio: preferredAudio,
+        seriesAvailable: seriesAvailable,
+      ),
     );
   }
 
@@ -736,7 +785,7 @@ class _ReleaseTile extends ConsumerWidget {
               key: const ValueKey('episode-stream'),
               leading: const Icon(Icons.live_tv_outlined),
               title: const Text('Stream'),
-              subtitle: const Text('Open in mpv'),
+              subtitle: const Text('Open in your video player'),
               onTap: () =>
                   Navigator.of(sheetContext).pop(_EpisodeAction.stream),
             ),
@@ -787,7 +836,14 @@ class _ReleaseTile extends ConsumerWidget {
       case _EpisodeAction.stream:
         await _stream(context, ref);
       case _EpisodeAction.download:
-        await _enqueueEpisode(context, ref, anime, release);
+        await _enqueueEpisode(
+          context,
+          ref,
+          anime,
+          release,
+          preferredAudioOverride: preferredAudio,
+          seriesAvailable: seriesAvailable,
+        );
       case _EpisodeAction.resume:
         final repository = await ref.read(downloadRepositoryProvider.future);
         final target = task;
@@ -835,7 +891,7 @@ class _ReleaseTile extends ConsumerWidget {
       final stream = await ref
           .read(animePaheRepositoryProvider)
           .resolveStream(
-            release.copyWith(audio: config?.audio ?? AudioVariant.sub),
+            release.copyWith(audio: preferredAudio),
             quality: quality,
           );
       final session = ref.read(streamSessionProvider);
@@ -890,8 +946,10 @@ Future<void> _enqueueEpisode(
   BuildContext context,
   WidgetRef ref,
   Anime anime,
-  AnimeRelease release,
-) async {
+  AnimeRelease release, {
+  AudioVariant? preferredAudioOverride,
+  Set<AudioVariant>? seriesAvailable,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   try {
     final repository = await ref.read(downloadRepositoryProvider.future);
@@ -903,7 +961,15 @@ Future<void> _enqueueEpisode(
     } on AppException {
       // Availability is a convenience: fall back to the listed audio.
     }
+    // The visible release is the lowest-index audio per episode and a
+    // failed probe leaves only that one variant, which silently forced
+    // SUB even with DUB configured. The series-level availability (feed
+    // sessions + earlier probes) keeps the other audio offerable.
+    if (seriesAvailable != null) {
+      available = {...available, ...seriesAvailable};
+    }
     final configured =
+        preferredAudioOverride ??
         ref.read(configControllerProvider).valueOrNull?.audio ??
         AudioVariant.sub;
     final preferred = preferredAudio(configured, available);
@@ -956,8 +1022,6 @@ Future<void> _enqueueEpisode(
       SnackBar(content: Text('Queue failed: ${error.message}')),
     );
   }
-
-
 }
 
 class _DownloadAction extends ConsumerWidget {
@@ -965,11 +1029,15 @@ class _DownloadAction extends ConsumerWidget {
     required this.anime,
     required this.release,
     required this.task,
+    required this.preferredAudio,
+    required this.seriesAvailable,
   });
 
   final Anime anime;
   final AnimeRelease release;
   final DownloadTask? task;
+  final AudioVariant preferredAudio;
+  final Set<AudioVariant> seriesAvailable;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1025,7 +1093,14 @@ class _DownloadAction extends ConsumerWidget {
   }
 
   Future<void> _enqueue(BuildContext context, WidgetRef ref) {
-    return _enqueueEpisode(context, ref, anime, release);
+    return _enqueueEpisode(
+      context,
+      ref,
+      anime,
+      release,
+      preferredAudioOverride: preferredAudio,
+      seriesAvailable: seriesAvailable,
+    );
   }
 
   Future<void> _resume(
