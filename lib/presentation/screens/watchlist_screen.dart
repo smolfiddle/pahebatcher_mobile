@@ -5,6 +5,7 @@ import '../../data/services/watchlist_check_service.dart';
 import '../../domain/models/watchlist_entry.dart';
 import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/app_feedback.dart';
 import '../widgets/empty_state.dart';
 import 'anime_detail_screen.dart';
 
@@ -38,9 +39,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
     if (_checking || !mounted) return;
     setState(() => _checking = true);
     try {
-      await ref
-          .read(watchlistControllerProvider.notifier)
-          .autoCheckIfStale();
+      await ref.read(watchlistControllerProvider.notifier).autoCheckIfStale();
     } catch (_) {
       // Best effort; the manual Check now remains available.
     } finally {
@@ -56,7 +55,9 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
       final summary = await ref
           .read(watchlistControllerProvider.notifier)
           .checkNow();
-      if (mounted) messenger.showSnackBar(SnackBar(content: Text(_describe(summary))));
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(_describe(summary))));
+      }
     } catch (error) {
       if (mounted) {
         messenger.showSnackBar(SnackBar(content: Text('Check failed: $error')));
@@ -79,9 +80,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
       }
     } catch (error) {
       if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(content: Text('Check failed: $error')),
-        );
+        messenger.showSnackBar(SnackBar(content: Text('Check failed: $error')));
       }
     } finally {
       if (mounted) setState(() => _checking = false);
@@ -93,10 +92,68 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
       '${summary.newQueued} queued',
       '${summary.alreadyPresent} already present',
       '${summary.deletedSkipped} deleted skipped',
-      if (summary.failed > 0) '${summary.failed} failed',
+      if (summary.failed > 0)
+        summary.firstError != null
+            ? '${summary.failed} failed: ${summary.firstError}'
+            : '${summary.failed} failed',
       if (summary.paused) 'downloads paused',
     ];
     return parts.join(' · ');
+  }
+
+  /// Remove with feedback + Undo (swarm D3-12): previously the menu action
+  /// silently discarded the toggle future.
+  Future<void> _remove(WatchlistEntry entry) async {
+    try {
+      await ref.read(watchlistControllerProvider.notifier).toggle(entry.anime);
+    } on Object catch (error) {
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          'Could not remove: ${friendlyErrorMessage(error)}',
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    showAppSnackBar(
+      context,
+      'Removed ${entry.anime.title} from Watchlist',
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () async {
+          try {
+            await ref
+                .read(watchlistControllerProvider.notifier)
+                .toggle(entry.anime);
+          } catch (_) {
+            // Best-effort undo; the bookmark on the detail page also works.
+          }
+        },
+      ),
+    );
+  }
+
+  Future<void> _toggleAuto(WatchlistEntry entry) async {
+    final turningOn = !entry.check.autoDownload;
+    try {
+      await ref
+          .read(watchlistControllerProvider.notifier)
+          .toggleAutoDownload(entry);
+    } on Object catch (error) {
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          'Could not update auto-check: ${friendlyErrorMessage(error)}',
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    showAppSnackBar(
+      context,
+      turningOn ? 'Auto-check on for ${entry.anime.title}' : 'Auto-check off',
+    );
   }
 
   Future<void> _relink(WatchlistEntry entry) async {
@@ -182,36 +239,22 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
               separatorBuilder: (context, index) => const Divider(height: 1),
               itemBuilder: (context, index) => _WatchlistTile(
                 entry: entries[index],
-                onRemove: () => ref
-                    .read(watchlistControllerProvider.notifier)
-                    .toggle(entries[index].anime),
+                onRemove: () => _remove(entries[index]),
                 onRelink: () => _relink(entries[index]),
                 onCheck: () => _checkOne(entries[index]),
-                onToggleAuto: () => ref
-                    .read(watchlistControllerProvider.notifier)
-                    .toggleAutoDownload(entries[index]),
+                onToggleAuto: () => _toggleAuto(entries[index]),
                 onReset: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (dialogContext) => AlertDialog(
-                      title: const Text('Reset episode history?'),
-                      content: const Text(
+                  final confirmed = await showConfirmDialog(
+                    context,
+                    title: 'Reset episode history?',
+                    content:
                         'Deleted episodes may be downloaded again on the '
                         'next check.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.of(dialogContext).pop(true),
-                          child: const Text('Reset'),
-                        ),
-                      ],
-                    ),
+                    confirmLabel: 'Reset',
+                    cancelLabel: 'Cancel',
+                    destructive: true,
                   );
-                  if (confirmed == true) {
+                  if (confirmed) {
                     await ref
                         .read(watchlistControllerProvider.notifier)
                         .resetHistory(entries[index]);
@@ -234,7 +277,7 @@ class _WatchlistTile extends StatelessWidget {
   });
 
   final WatchlistEntry entry;
-  final Future<bool> Function() onRemove;
+  final Future<void> Function() onRemove;
   final VoidCallback onRelink;
   final Future<void> Function() onCheck;
   final Future<void> Function() onToggleAuto;

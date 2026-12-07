@@ -10,7 +10,7 @@ void main() {
   });
 
   test('stores newest searches first without case duplicates', () async {
-    const repository = RecentSearchRepository();
+    final repository = RecentSearchRepository();
     await repository.add('Naruto');
     await repository.add('One Piece');
     final values = await repository.add('  naruto  ');
@@ -20,7 +20,7 @@ void main() {
   });
 
   test('keeps at most eight searches and can clear them', () async {
-    const repository = RecentSearchRepository();
+    final repository = RecentSearchRepository();
     for (var i = 0; i < 10; i++) {
       await repository.add('query $i');
     }
@@ -35,7 +35,7 @@ void main() {
   });
 
   test('removes one search without disturbing the rest', () async {
-    const repository = RecentSearchRepository();
+    final repository = RecentSearchRepository();
     await repository.add('Naruto');
     await repository.add('Bleach');
 

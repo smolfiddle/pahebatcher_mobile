@@ -112,6 +112,16 @@ class HlsProxyServer {
   int _nextId = 0;
   Future<void>? _resolving;
 
+  /// Monotonic stream generation (swarm C2-01): bumped on every stop, so a
+  /// refresh/resolve started for a previous stream can never adopt headers
+  /// or routes into the next one after a stop/start race.
+  int _generation = 0;
+
+  /// The raw resolver future, tracked until it actually finishes (not just
+  /// until our timeout stops waiting on it), so a timed-out resolve is
+  /// never overlapped by a second one (swarm C2-03).
+  Future<StreamInfo>? _resolverInFlight;
+
   Uri? get localUri => _localUri;
 
   Future<Uri> start(StreamInfo stream) async {
@@ -127,8 +137,13 @@ class HlsProxyServer {
     try {
       final rootPath = _register(stream.m3u8Url, extension: '.m3u8');
       final loaded = await _fetchWithRecovery(rootPath, stream.m3u8Url);
-      if (loaded == null) throw const FormatException('Could not load HLS playlist');
-      final body = _rewrite(utf8.decode(loaded, allowMalformed: true), stream.m3u8Url);
+      if (loaded == null) {
+        throw const FormatException('Could not load HLS playlist');
+      }
+      final body = _rewrite(
+        utf8.decode(loaded, allowMalformed: true),
+        stream.m3u8Url,
+      );
       _playlists[rootPath] = body;
       _playlistCachedAt[rootPath] = DateTime.now();
       final local = Uri.parse('http://127.0.0.1:${server.port}$rootPath');
@@ -158,6 +173,8 @@ class HlsProxyServer {
   }
 
   Future<void> stop() async {
+    _generation++;
+    _resolverInFlight = null;
     _watchdog?.cancel();
     _watchdog = null;
     _tokenRefreshTimer?.cancel();
@@ -217,11 +234,11 @@ class HlsProxyServer {
     final name = request.uri.pathSegments.isEmpty
         ? '?'
         : request.uri.pathSegments.last;
-    // Never log tokens/cookies — method, path and Range only (INV-5).
+    // Never log tokens/cookies — method, filename and Range only (INV-5,
+    // swarm C2-09): the full path embeds the 128-bit stream token.
     debugPrint(
       'HLS proxy request $name method=${request.method} '
-      'range=${request.headers.value(HttpHeaders.rangeHeader) ?? ''} '
-      'path=${request.uri.path}',
+      'range=${request.headers.value(HttpHeaders.rangeHeader) ?? ''}',
     );
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     try {
@@ -242,20 +259,27 @@ class HlsProxyServer {
         // so a seek reload cannot replay expired tokens indefinitely (N16).
         final cached = _playlists[request.uri.path];
         final cacheAt = _playlistCachedAt[request.uri.path];
-        final freshEnough = cached != null &&
+        final freshEnough =
+            cached != null &&
             cacheAt != null &&
             DateTime.now().difference(cacheAt) < playlistCacheTtl;
         List<int> body;
         if (freshEnough) {
           body = cached;
         } else {
-          final loaded = await _fetchWithRecovery(request.uri.path, route.upstream);
+          final loaded = await _fetchWithRecovery(
+            request.uri.path,
+            route.upstream,
+          );
           if (loaded == null) {
             response.statusCode = HttpStatus.badGateway;
             await response.close();
             return;
           }
-          body = _rewrite(utf8.decode(loaded, allowMalformed: true), route.upstream);
+          body = _rewrite(
+            utf8.decode(loaded, allowMalformed: true),
+            route.upstream,
+          );
           _playlists[request.uri.path] = body;
           _playlistCachedAt[request.uri.path] = DateTime.now();
           debugPrint('HLS proxy playlist refreshed $name ${body.length} bytes');
@@ -340,7 +364,9 @@ class HlsProxyServer {
     if (startText.isEmpty) {
       final suffix = int.tryParse(endText);
       if (suffix == null) return null;
-      start = bytes.length - suffix;
+      // Suffix longer than the body means the whole representation
+      // (swarm C2-17): answer 206 from 0 instead of falling back to 200.
+      start = suffix >= bytes.length ? 0 : bytes.length - suffix;
       end = bytes.length - 1;
     } else {
       start = int.tryParse(startText) ?? -1;
@@ -370,40 +396,69 @@ class HlsProxyServer {
   /// re-resolving the stream and retrying. Returns null only after recovery
   /// is exhausted — the caller then answers 502 honestly instead of serving
   /// an error body as media.
+  /// Per-request token linked to the stream cancel token (swarm C2-03):
+  /// cancelling it aborts the underlying transport fetch instead of merely
+  /// abandoning the wait while the fetch keeps its WebView slot.
+  CancelToken _linkedToken() {
+    final token = CancelToken();
+    final parent = _cancel;
+    if (parent == null) return token;
+    if (parent.isCancelled) {
+      token.cancel();
+    } else {
+      unawaited(parent.whenCancel.then((_) => token.cancel()));
+    }
+    return token;
+  }
+
   Future<Uint8List?> _fetchWithRecovery(
     String localPath,
     Uri initialUpstream,
   ) async {
+    final generation = _generation;
     var upstream = initialUpstream;
     for (var attempt = 0; attempt < 3; attempt++) {
+      final attemptToken = _linkedToken();
       try {
         final bytes = await _fetch(
           upstream,
           _headers,
-          _cancel!,
+          attemptToken,
         ).timeout(_upstreamTimeout);
         if (!_looksExpired(bytes)) return bytes;
-        debugPrint('HLS proxy expiry body detected for ${upstream.path} '
-            'len=${bytes.length}');
+        debugPrint(
+          'HLS proxy expiry body detected for ${upstream.path} '
+          'len=${bytes.length}',
+        );
       } on HlsFetchException catch (error) {
         if (!error.isTokenExpired) {
-          debugPrint('HLS proxy upstream error ${error.status} for '
-              '${upstream.path}');
+          debugPrint(
+            'HLS proxy upstream error ${error.status} for '
+            '${upstream.path}',
+          );
           return null;
         }
-        debugPrint('HLS proxy CDN ${error.status} for ${upstream.path}; '
-            're-resolving');
+        debugPrint(
+          'HLS proxy CDN ${error.status} for ${upstream.path}; '
+          're-resolving',
+        );
       } on TimeoutException catch (_) {
+        // Cancel the underlying fetch so it frees its transport slot
+        // instead of running on behind our timeout (swarm C2-03).
+        attemptToken.cancel();
         // A stall at the token boundary is treated like expiry: a re-resolve
         // may produce a working URL. Previously timeouts skipped recovery.
-        debugPrint('HLS proxy upstream timeout for ${upstream.path}; '
-            're-resolving');
+        debugPrint(
+          'HLS proxy upstream timeout for ${upstream.path}; '
+          're-resolving',
+        );
       } catch (error) {
         debugPrint('HLS proxy fetch failed for ${upstream.path}: $error');
         return null;
       }
       // Expiry (403, error body or timeout): re-resolve once per wave, then
       // look up the rebound route by its STABLE local path.
+      if (generation != _generation) return null;
       try {
         await _refreshStream();
       } catch (error) {
@@ -432,41 +487,98 @@ class HlsProxyServer {
     if (pending != null) return pending;
     final resolver = this.resolver;
     if (resolver == null) return;
-    final future = _doRefresh(resolver);
+    final future = _doRefresh(resolver, _generation);
     _resolving = future;
     try {
       await future;
     } finally {
-      _resolving = null;
+      // Identity-guarded (swarm C2-01): a stale refresh finishing after a
+      // stop/start must not clear the NEW stream's in-flight future.
+      if (identical(_resolving, future)) {
+        _resolving = null;
+      }
     }
   }
 
-  Future<void> _doRefresh(StreamResolver resolver) async {
+  static Duration _remainingUntil(DateTime deadline, Duration cap) {
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining.isNegative) return Duration.zero;
+    return remaining > cap ? cap : remaining;
+  }
+
+  Future<void> _doRefresh(StreamResolver resolver, int generation) async {
+    // One overall deadline for the whole refresh — resolver PLUS playlist
+    // scan (swarm C2-03): previously only the resolver call was bounded and
+    // the sequential scan could run for minutes past the token boundary.
+    final deadline = DateTime.now().add(const Duration(seconds: 45));
+    bool stale() =>
+        generation != _generation ||
+        _server == null ||
+        (_cancel?.isCancelled ?? false);
+
     // Bound the resolver: it performs site-host WebView fetches that can each
     // take up to 60 s * 5 retries. An unbounded resolve stalls the whole wave.
-    final fresh = await resolver().timeout(_resolverTimeout);
-    if (_server == null || (_cancel?.isCancelled ?? false)) return;
+    // A raw resolve still in flight from a timed-out attempt is awaited
+    // (bounded by the same deadline), never overlapped by a second one.
+    final StreamInfo fresh;
+    final inFlight = _resolverInFlight;
+    if (inFlight != null) {
+      fresh = await inFlight.timeout(
+        _remainingUntil(deadline, _resolverTimeout * 3),
+      );
+    } else {
+      final raw = resolver();
+      _resolverInFlight = raw;
+      unawaited(
+        raw.then(
+          (_) {
+            if (identical(_resolverInFlight, raw)) _resolverInFlight = null;
+          },
+          onError: (Object _) {
+            if (identical(_resolverInFlight, raw)) _resolverInFlight = null;
+          },
+        ),
+      );
+      fresh = await raw.timeout(_remainingUntil(deadline, _resolverTimeout));
+    }
+    if (stale()) return;
     _headers = fresh.headers;
 
     // CDNs sign EACH file with its own token. Re-fetch the fresh playlists and
     // adopt their per-file URIs while keeping the STABLE local paths mpv has
     // cached. The fresh master itself is included so the root route is refreshed.
-    final freshByPath = await _freshUrisByPath(fresh.m3u8Url);
+    final freshByPath = await _freshUrisByPath(
+      fresh.m3u8Url,
+      deadline: deadline,
+      generation: generation,
+    );
+    if (stale()) return;
     var adopted = 0;
+    final rootPath = _localUri?.path;
+    final pruned = <String>[];
     for (final entry in _byPath.entries.toList()) {
       final old = entry.value.upstream;
       Uri? replacement = freshByPath[old.path];
       // Path-rotation fallback: same relative path under the fresh base,
       // preserving this file's own query when possible.
       replacement ??= _rebase(old, fresh.m3u8Url);
-      if (replacement == null) continue;
-      if (replacement.toString() == old.toString()) continue;
+      if (replacement == null || replacement.toString() == old.toString()) {
+        // Not refreshed by the new playlists (swarm C2-16): prune the
+        // orphan route instead of accumulating stale token routes forever.
+        if (!freshByPath.containsKey(old.path) && entry.key != rootPath) {
+          pruned.add(entry.key);
+        }
+        continue;
+      }
       _byPath[entry.key] = _Route(
         upstream: replacement,
         playlist: entry.value.playlist,
         contentType: entry.value.contentType,
       );
       adopted++;
+    }
+    for (final key in pruned) {
+      _byPath.remove(key);
     }
     _byUpstream.clear();
     for (final entry in _byPath.entries) {
@@ -501,29 +613,34 @@ class HlsProxyServer {
     if (oldDir.isNotEmpty && old.path.startsWith('$oldDir/')) {
       relative = old.path.substring(oldDir.length + 1);
     }
-    return freshMaster.replace(
-      path: '$masterDir/$relative',
-      query: old.query,
-    );
+    return freshMaster.replace(path: '$masterDir/$relative', query: old.query);
   }
 
   /// Fetches the freshly resolved master + media playlists and returns a
   /// path -> URI map. A bad playlist is skipped (partial results are kept) so
   /// one failing variant cannot abort recovery for every segment.
-  Future<Map<String, Uri>> _freshUrisByPath(Uri master) async {
+  Future<Map<String, Uri>> _freshUrisByPath(
+    Uri master, {
+    required DateTime deadline,
+    required int generation,
+  }) async {
     final result = <String, Uri>{master.path: master};
     final toFetch = <Uri>[master];
     final seen = <String>{};
     while (toFetch.isNotEmpty && seen.length < 16) {
+      if (generation != _generation || DateTime.now().isAfter(deadline)) {
+        break;
+      }
       final uri = toFetch.removeAt(0);
       final key = uri.toString();
       if (!seen.add(key)) continue;
+      final fetchToken = _linkedToken();
       try {
         final bytes = await _fetch(
           uri,
           _headers,
-          _cancel!,
-        ).timeout(_upstreamTimeout);
+          fetchToken,
+        ).timeout(_remainingUntil(deadline, _upstreamTimeout));
         if (_looksExpired(bytes)) {
           debugPrint('HLS proxy fresh playlist expiry body for ${uri.path}');
           continue;
@@ -531,11 +648,24 @@ class HlsProxyServer {
         final text = utf8.decode(bytes, allowMalformed: true);
         for (final raw in text.split('\n')) {
           final line = raw.trim();
-          if (line.isEmpty || line.startsWith('#')) continue;
+          if (line.isEmpty) continue;
+          if (line.startsWith('#')) {
+            // AES key (and similar) routes live in URI="..." attributes
+            // (swarm C2-04): collect them so per-file key tokens refresh
+            // too, instead of expiring forever behind recovered segments.
+            for (final match in _uriAttribute.allMatches(line)) {
+              final resolved = uri.resolve(match.group(1)!);
+              result[resolved.path] = resolved;
+            }
+            continue;
+          }
           final resolved = uri.resolve(line);
           result[resolved.path] = resolved;
           if (line.toLowerCase().contains('.m3u8')) toFetch.add(resolved);
         }
+      } on TimeoutException {
+        fetchToken.cancel();
+        debugPrint('HLS proxy fresh playlist skipped ${uri.path}: timeout');
       } catch (error) {
         debugPrint('HLS proxy fresh playlist skipped ${uri.path}: $error');
       }

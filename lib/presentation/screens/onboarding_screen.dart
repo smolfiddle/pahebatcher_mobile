@@ -19,19 +19,22 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     _OnboardingPage(
       icon: Icons.search,
       title: 'Stream or save, your way',
-      body: 'Search AnimePahe, stream an episode instantly, or queue whole '
+      body:
+          'Search AnimePahe, stream an episode instantly, or queue whole '
           'seasons for batch download with resume.',
     ),
     _OnboardingPage(
       icon: Icons.shield_outlined,
       title: 'A browser check protects the site',
-      body: 'The site uses Cloudflare. The app opens a verification page once '
+      body:
+          'The site uses Cloudflare. The app opens a verification page once '
           'and stores the clearance cookie in the device keystore.',
     ),
     _OnboardingPage(
       icon: Icons.gavel_outlined,
       title: 'Personal use only',
-      body: 'PaheBatcher hosts no content and provides no accounts. You are '
+      body:
+          'PaheBatcher hosts no content and provides no accounts. You are '
           'responsible for complying with the laws and terms that apply to '
           'you. Downloads stay on your device.',
     ),

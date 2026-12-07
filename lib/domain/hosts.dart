@@ -39,8 +39,6 @@ final RegExp kwikLinkPattern = RegExp(
 
 /// Extracts the target height from a quality label such as `1080p`.
 int qualityFromLabel(String? label, {int fallback = 1080}) {
-  return int.tryParse(
-        RegExp(r'\d+').firstMatch(label ?? '')?.group(0) ?? '',
-      ) ??
+  return int.tryParse(RegExp(r'\d+').firstMatch(label ?? '')?.group(0) ?? '') ??
       fallback;
 }

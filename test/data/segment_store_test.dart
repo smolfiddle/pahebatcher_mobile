@@ -46,30 +46,35 @@ void main() {
     expect(reloaded.segments, isEmpty);
   });
 
-  test('writeSegment renames atomically and records plaintext checksum',
-      () async {
-    await init();
-    final record = await store.writeSegment(0, [1, 2, 3, 4]);
+  test(
+    'writeSegment renames atomically and records plaintext checksum',
+    () async {
+      await init();
+      final record = await store.writeSegment(0, [1, 2, 3, 4]);
 
-    expect(await store.tempSegmentFile(0).exists(), isFalse);
-    expect(await store.segmentFile(0).exists(), isTrue);
-    expect(record.state, SegmentState.done);
-    expect(record.bytes, 4);
-    expect(record.sha256, hasLength(64));
-  });
+      expect(await store.tempSegmentFile(0).exists(), isFalse);
+      expect(await store.segmentFile(0).exists(), isTrue);
+      expect(record.state, SegmentState.done);
+      expect(record.bytes, 4);
+      expect(record.sha256, hasLength(64));
+    },
+  );
 
-  test('missingOrCorrupt reports missing, failed and corrupt segments',
-      () async {
-    final manifest = await init(4);
-    manifest.segments[0] = await store.writeSegment(0, [1, 2]);
-    manifest.segments[1] = (await store.writeSegment(1, [3, 4])).copyWith(
-      state: SegmentState.failed,
-    );
-    await store.segmentFile(1).writeAsBytes([7, 7]);
-    manifest.segments[2] = await store.writeSegment(2, [5, 6]);
+  test(
+    'missingOrCorrupt reports missing, failed and corrupt segments',
+    () async {
+      final manifest = await init(4);
+      manifest.segments[0] = await store.writeSegment(0, [1, 2]);
+      manifest.segments[1] = (await store.writeSegment(1, [
+        3,
+        4,
+      ])).copyWith(state: SegmentState.failed);
+      await store.segmentFile(1).writeAsBytes([7, 7]);
+      manifest.segments[2] = await store.writeSegment(2, [5, 6]);
 
-    expect(await store.missingOrCorrupt(manifest), [1, 3]);
-  });
+      expect(await store.missingOrCorrupt(manifest), [1, 3]);
+    },
+  );
 
   test('truncated segment is detected by checksum', () async {
     final manifest = await init(1);
@@ -79,18 +84,20 @@ void main() {
     expect(await store.missingOrCorrupt(manifest), [0]);
   });
 
-  test('readAllSegments concatenates in order or throws when missing',
-      () async {
-    await init(2);
-    await store.writeSegment(0, [1, 2]);
-    await store.writeSegment(1, [3]);
+  test(
+    'readAllSegments concatenates in order or throws when missing',
+    () async {
+      await init(2);
+      await store.writeSegment(0, [1, 2]);
+      await store.writeSegment(1, [3]);
 
-    expect(await store.readAllSegments(2), [1, 2, 3]);
-    await expectLater(
-      store.readAllSegments(3),
-      throwsA(isA<StorageException>()),
-    );
-  });
+      expect(await store.readAllSegments(2), [1, 2, 3]);
+      await expectLater(
+        store.readAllSegments(3),
+        throwsA(isA<StorageException>()),
+      );
+    },
+  );
 
   test('deleteTask removes the whole task directory', () async {
     await init();

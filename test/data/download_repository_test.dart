@@ -245,7 +245,15 @@ void main() {
         autoRetry: autoRetry,
         keepTemp: keepTemp,
       ),
-      remux: (ts) async => ts,
+      // Identity remux over the file-based seam (swarm C1-06): concatenate
+      // the segment files into the output file, byte for byte.
+      remux: (segmentFiles, output) async {
+        final builder = BytesBuilder(copy: false);
+        for (final file in segmentFiles) {
+          builder.add(await file.readAsBytes());
+        }
+        await output.writeAsBytes(builder.takeBytes(), flush: true);
+      },
       publish: publish,
       findPublished: findPublished,
       deletePublished: deletePublished,
@@ -295,6 +303,135 @@ void main() {
     await repo.dispose();
   });
 
+  test('concurrent enqueues of one episode create a single task', () async {
+    // Swarm C1-01: the dedupe scan ran before the MediaStore probe await,
+    // so two concurrent enqueues could both pass and duplicate the task.
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+      publish:
+          (
+            File source, {
+            required String folder,
+            String mimeType = 'video/mp4',
+            String? owner,
+          }) async => source.uri,
+      findPublished:
+          ({required String folder, required String displayName}) async {
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+            return null;
+          },
+    );
+
+    final outcomes = await Future.wait([
+      repo.enqueue(anime(), release()),
+      repo.enqueue(anime(), release()),
+    ]);
+
+    expect(repo.tasks, hasLength(1));
+    expect(
+      outcomes.map((o) => o.status),
+      containsAll([EnqueueStatus.queued, EnqueueStatus.alreadyPresent]),
+    );
+    await repo.dispose();
+  });
+
+  test(
+    'completed rotated-session copy wins over a newer failed task',
+    () async {
+      // Swarm C1-02: restore/enqueue must prefer a completed library match
+      // over a failed rotated-session task, never re-download it.
+      final registry = TaskRegistry(root: tasksRoot);
+      final now = DateTime(2026, 1, 1);
+      final outFile = File('${libraryRoot.path}/ep1.mp4')
+        ..writeAsBytesSync([1, 2, 3]);
+      DownloadTask seeded(
+        String id,
+        String session,
+        TaskState state,
+        DateTime updated,
+        Uri? output,
+      ) => DownloadTask(
+        taskId: id,
+        animeSessionId: session,
+        animeTitle: 'Naruto',
+        episodeNumber: 1,
+        episodeSessionId: 'ep-1',
+        playUrl: Uri.parse('https://animepahe.pw/play/$session/ep-1'),
+        audio: AudioVariant.sub,
+        qualityLabel: '1080p',
+        state: state,
+        totalSegments: 1,
+        completedSegments: state == TaskState.completed ? 1 : 0,
+        outputPath: output,
+        createdAt: now,
+        updatedAt: updated,
+      );
+      await registry.save([
+        seeded(
+          'failed-old-session',
+          'anime-1',
+          TaskState.failed,
+          now.add(const Duration(days: 1)),
+          null,
+        ),
+        seeded(
+          'done-new-session',
+          'anime-2',
+          TaskState.completed,
+          now,
+          outFile.uri,
+        ),
+      ]);
+
+      final client = await clientFor(1);
+      final repo = buildRepo(
+        client,
+        m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+        registry: registry,
+      );
+      await repo.restore();
+      final outcome = await repo.enqueue(anime(), release());
+
+      expect(outcome.status, EnqueueStatus.alreadyPresent);
+      expect(outcome.task.taskId, 'done-new-session');
+      await repo.dispose();
+    },
+  );
+
+  test('editioned release publishes under an editioned filename', () async {
+    // Swarm C1-03: edition must participate in the output name, otherwise
+    // a second edition completes pointing at the first edition's file.
+    final client = await clientFor(1);
+    final repo = buildRepo(
+      client,
+      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+    );
+
+    final plain = (await repo.enqueue(anime(), release())).task;
+    await repo
+        .watchTask(plain.taskId)
+        .firstWhere((t) => t.state == TaskState.completed);
+    final editioned = AnimeRelease(
+      number: 1,
+      sessionId: 'ep-1-director',
+      animeSessionId: 'anime-1',
+      audio: AudioVariant.sub,
+      playUrl: Uri.parse('https://animepahe.pw/play/anime-1/ep-1-director'),
+      edition: 'Director',
+    );
+    final second = (await repo.enqueue(anime(), editioned)).task;
+    final done = await repo
+        .watchTask(second.taskId)
+        .firstWhere((t) => t.state == TaskState.completed);
+
+    expect(second.taskId, isNot(plain.taskId));
+    expect(done.outputPath!.pathSegments.last, 'E001 - SUB (Director).mp4');
+    expect(await File(done.outputPath!.toFilePath()).exists(), isTrue);
+    await repo.dispose();
+  });
+
   test('rotated anime session does not re-download the same episode', () async {
     final client = await clientFor(1);
     final repo = buildRepo(
@@ -333,66 +470,78 @@ void main() {
     await repo.dispose();
   });
 
-  test('an existing public episode file is reused, not downloaded again', () async {
-    final client = await clientFor(1);
-    var findCalls = 0;
-    final existing = Uri.parse(
-      'content://media/external_primary/downloads/4242',
-    );
-    final repo = buildRepo(
-      client,
-      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      publish: (source, {
-        required folder,
-        mimeType = 'video/mp4',
-        String? owner,
-      }) async => existing,
-      findPublished: ({required folder, required displayName}) async {
-        findCalls++;
-        expect(folder, 'Naruto');
-        expect(displayName, 'E001 - SUB.mp4');
-        return PublishedDownload(uri: existing, displayName: displayName);
-      },
-    );
+  test(
+    'an existing public episode file is reused, not downloaded again',
+    () async {
+      final client = await clientFor(1);
+      var findCalls = 0;
+      final existing = Uri.parse(
+        'content://media/external_primary/downloads/4242',
+      );
+      final repo = buildRepo(
+        client,
+        m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+        publish:
+            (
+              source, {
+              required folder,
+              mimeType = 'video/mp4',
+              String? owner,
+            }) async => existing,
+        findPublished: ({required folder, required displayName}) async {
+          findCalls++;
+          expect(folder, 'Naruto');
+          expect(displayName, 'E001 - SUB.mp4');
+          return PublishedDownload(uri: existing, displayName: displayName);
+        },
+      );
 
-    final outcome = await repo.enqueue(anime(), release());
+      final outcome = await repo.enqueue(anime(), release());
 
-    expect(findCalls, 1);
-    expect(outcome.status, EnqueueStatus.alreadyPresent);
-    expect(outcome.task.state, TaskState.completed);
-    expect(outcome.task.outputPath, existing);
-    expect(outcome.task.totalSegments, 1);
-    expect(outcome.task.completedSegments, 1);
-    await repo.dispose();
-  });
+      expect(findCalls, 1);
+      expect(outcome.status, EnqueueStatus.alreadyPresent);
+      expect(outcome.task.state, TaskState.completed);
+      expect(outcome.task.outputPath, existing);
+      expect(outcome.task.totalSegments, 1);
+      expect(outcome.task.completedSegments, 1);
+      await repo.dispose();
+    },
+  );
 
-  test('borrowed published file is never deleted by its adopting task', () async {
-    final client = await clientFor(1);
-    final existing = Uri.parse('content://media/external_primary/downloads/99');
-    final deletes = <({Uri uri, String? owner})>[];
-    final repo = buildRepo(
-      client,
-      m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      publish: (source, {
-        required folder,
-        mimeType = 'video/mp4',
-        String? owner,
-      }) async => existing,
-      findPublished: ({required folder, required displayName}) async =>
-          PublishedDownload(uri: existing, displayName: displayName),
-      deletePublished: (uri, {String? owner}) async {
-        deletes.add((uri: uri, owner: owner));
-        return true;
-      },
-    );
+  test(
+    'borrowed published file is never deleted by its adopting task',
+    () async {
+      final client = await clientFor(1);
+      final existing = Uri.parse(
+        'content://media/external_primary/downloads/99',
+      );
+      final deletes = <({Uri uri, String? owner})>[];
+      final repo = buildRepo(
+        client,
+        m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
+        publish:
+            (
+              source, {
+              required folder,
+              mimeType = 'video/mp4',
+              String? owner,
+            }) async => existing,
+        findPublished: ({required folder, required displayName}) async =>
+            PublishedDownload(uri: existing, displayName: displayName),
+        deletePublished: (uri, {String? owner}) async {
+          deletes.add((uri: uri, owner: owner));
+          return true;
+        },
+      );
 
-    final outcome = await repo.enqueue(anime(), release());
-    expect(outcome.task.borrowedOutput, isTrue);
-    await repo.delete(outcome.task.taskId);
+      final outcome = await repo.enqueue(anime(), release());
+      expect(outcome.task.borrowedOutput, isTrue);
+      await repo.delete(outcome.task.taskId);
 
-    expect(deletes, isEmpty);
-    await repo.dispose();
-  });
+      expect(deletes, isEmpty);
+      await repo.dispose();
+    },
+  );
 
   test('owned published file is deleted with its owner', () async {
     final client = await clientFor(1);
@@ -401,11 +550,13 @@ void main() {
     final repo = buildRepo(
       client,
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      publish: (source, {
-        required folder,
-        mimeType = 'video/mp4',
-        String? owner,
-      }) async => published,
+      publish:
+          (
+            source, {
+            required folder,
+            mimeType = 'video/mp4',
+            String? owner,
+          }) async => published,
       deletePublished: (uri, {String? owner}) async {
         deletes.add((uri: uri, owner: owner));
         return true;
@@ -427,23 +578,26 @@ void main() {
 
   test('publishes episode and poster into the series folder', () async {
     final client = await clientFor(3);
-    final calls = <({String folder, String mimeType, String name, String? owner})>[];
+    final calls =
+        <({String folder, String mimeType, String name, String? owner})>[];
     final repo = buildRepo(
       client,
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      publish: (source, {
-        required folder,
-        mimeType = 'video/mp4',
-        String? owner,
-      }) async {
-        calls.add((
-          folder: folder,
-          mimeType: mimeType,
-          name: source.uri.pathSegments.last,
-          owner: owner,
-        ));
-        return Uri.parse('content://media/downloads/${calls.length}');
-      },
+      publish:
+          (
+            source, {
+            required folder,
+            mimeType = 'video/mp4',
+            String? owner,
+          }) async {
+            calls.add((
+              folder: folder,
+              mimeType: mimeType,
+              name: source.uri.pathSegments.last,
+              owner: owner,
+            ));
+            return Uri.parse('content://media/downloads/${calls.length}');
+          },
       posterBytes: (_) async => Uint8List.fromList([0xFF, 0xD8, 0xFF]),
     );
 
@@ -472,14 +626,16 @@ void main() {
     final repo = buildRepo(
       client,
       m3u8Url: Uri.parse('https://cdn.example.com/playlist.m3u8'),
-      publish: (source, {
-        required folder,
-        mimeType = 'video/mp4',
-        String? owner,
-      }) async {
-        publishes++;
-        return Uri.parse('content://media/downloads/$publishes');
-      },
+      publish:
+          (
+            source, {
+            required folder,
+            mimeType = 'video/mp4',
+            String? owner,
+          }) async {
+            publishes++;
+            return Uri.parse('content://media/downloads/$publishes');
+          },
       posterBytes: (_) async => throw Exception('poster unavailable'),
     );
 

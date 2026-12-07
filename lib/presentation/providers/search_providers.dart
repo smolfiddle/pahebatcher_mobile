@@ -61,7 +61,10 @@ class SearchQueryController extends StateNotifier<SearchState> {
     _cancel?.cancel();
     final token = CancelToken();
     _cancel = token;
-    state = SearchState(query: query, loading: true);
+    // Stale-while-revalidate (swarm D3-03): keep the previous results on
+    // screen under the thin loading bar instead of flashing to a spinner
+    // grid-empty on every debounced keystroke settle.
+    state = SearchState(query: query, results: state.results, loading: true);
 
     try {
       final results = await _repository.search(query, cancel: token);
@@ -97,7 +100,7 @@ class SearchQueryController extends StateNotifier<SearchState> {
 }
 
 final recentSearchRepositoryProvider = Provider<RecentSearchRepository>(
-  (ref) => const RecentSearchRepository(),
+  (ref) => RecentSearchRepository(),
 );
 
 class RecentSearchesController extends StateNotifier<List<String>> {
@@ -136,7 +139,9 @@ final recentSearchesProvider =
     });
 
 final searchControllerProvider =
-    StateNotifierProvider.autoDispose<SearchQueryController, SearchState>((ref) {
+    StateNotifierProvider.autoDispose<SearchQueryController, SearchState>((
+      ref,
+    ) {
       return SearchQueryController(
         ref.watch(animePaheRepositoryProvider),
         onSearched: (query) {

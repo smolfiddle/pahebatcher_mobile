@@ -36,8 +36,6 @@ class AppConfig {
     this.cacheTtlMinutes = 15,
     this.autoRetry = true,
     this.clearanceTtlHours = 24,
-    this.manualCookie,
-    this.manualUserAgent,
     this.onboardingSeen = false,
   });
 
@@ -60,8 +58,6 @@ class AppConfig {
   final int cacheTtlMinutes;
   final bool autoRetry;
   final int clearanceTtlHours;
-  final String? manualCookie;
-  final String? manualUserAgent;
   final bool onboardingSeen;
 
   Duration get cacheTtl => Duration(minutes: cacheTtlMinutes);
@@ -79,10 +75,7 @@ class AppConfig {
     int? cacheTtlMinutes,
     bool? autoRetry,
     int? clearanceTtlHours,
-    String? manualCookie,
-    String? manualUserAgent,
     bool? onboardingSeen,
-    bool clearManualClearance = false,
   }) {
     return AppConfig(
       schemaVersion: schemaVersion ?? this.schemaVersion,
@@ -96,12 +89,6 @@ class AppConfig {
       cacheTtlMinutes: cacheTtlMinutes ?? this.cacheTtlMinutes,
       autoRetry: autoRetry ?? this.autoRetry,
       clearanceTtlHours: clearanceTtlHours ?? this.clearanceTtlHours,
-      manualCookie: clearManualClearance
-          ? null
-          : (manualCookie ?? this.manualCookie),
-      manualUserAgent: clearManualClearance
-          ? null
-          : (manualUserAgent ?? this.manualUserAgent),
       onboardingSeen: onboardingSeen ?? this.onboardingSeen,
     );
   }
@@ -118,8 +105,12 @@ class AppConfig {
     'cacheTtlMinutes': cacheTtlMinutes,
     'autoRetry': autoRetry,
     'clearanceTtlHours': clearanceTtlHours,
-    'manualCookie': manualCookie,
-    'manualUserAgent': manualUserAgent,
+    // NOTE (swarm A4-07): manualCookie/manualUserAgent intentionally do NOT
+    // exist here anymore. They were dead plaintext fields in config.json
+    // while the real clearance lives in Keystore-backed secure storage
+    // (FR-2.4/NFR-5.1); serializing a live cf_clearance to app-documents
+    // JSON was a standing trap. Legacy files carrying those keys load
+    // fine (unknown keys ignored) and drop them on the next save.
     'onboardingSeen': onboardingSeen,
   };
 
@@ -163,14 +154,6 @@ class AppConfig {
       return fallback;
     }
 
-    String? readNullableString(String key) {
-      final value = json[key];
-      if (value == null) return null;
-      if (value is String && value.trim().isNotEmpty) return value;
-      substitute(key, value, null);
-      return null;
-    }
-
     final rawOutputDir = json['outputDir'];
     if (rawOutputDir != null && rawOutputDir is! String) {
       substitute('outputDir', rawOutputDir, '');
@@ -180,11 +163,26 @@ class AppConfig {
       schemaVersion: currentSchemaVersion,
       quality: quality ?? defaults.quality,
       audio: audio ?? defaults.audio,
-      maxParallel: readInt('maxParallel', defaults.maxParallel, 1, maxParallelCeiling),
-      hlsWorkers: readInt('hlsWorkers', defaults.hlsWorkers, 1, hlsWorkersCeiling),
+      maxParallel: readInt(
+        'maxParallel',
+        defaults.maxParallel,
+        1,
+        maxParallelCeiling,
+      ),
+      hlsWorkers: readInt(
+        'hlsWorkers',
+        defaults.hlsWorkers,
+        1,
+        hlsWorkersCeiling,
+      ),
       outputDir: rawOutputDir is String ? rawOutputDir : '',
       keepTemp: readBool('keepTemp', defaults.keepTemp),
-      resolveAhead: readInt('resolveAhead', defaults.resolveAhead, 0, resolveAheadCeiling),
+      resolveAhead: readInt(
+        'resolveAhead',
+        defaults.resolveAhead,
+        0,
+        resolveAheadCeiling,
+      ),
       cacheTtlMinutes: readInt(
         'cacheTtlMinutes',
         defaults.cacheTtlMinutes,
@@ -198,8 +196,6 @@ class AppConfig {
         1,
         clearanceTtlHoursCeiling,
       ),
-      manualCookie: readNullableString('manualCookie'),
-      manualUserAgent: readNullableString('manualUserAgent'),
       onboardingSeen: readBool('onboardingSeen', defaults.onboardingSeen),
     );
   }

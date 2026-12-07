@@ -340,9 +340,13 @@ class MainActivity : FlutterActivity() {
             MediaStore.Downloads._ID,
             MediaStore.Downloads.TITLE,
         )
+        // Never adopt a still-pending or zero-byte row as a completed
+        // episode (swarm C1-11): filter IS_PENDING=0 and SIZE>0.
         val selector =
             "${MediaStore.Downloads.RELATIVE_PATH}=? AND " +
-                "${MediaStore.Downloads.DISPLAY_NAME} LIKE ?"
+                "${MediaStore.Downloads.DISPLAY_NAME} LIKE ? AND " +
+                "${MediaStore.Downloads.IS_PENDING}=0 AND " +
+                "${MediaStore.Downloads.SIZE}>0"
         contentResolver.query(
             collection,
             projection,
@@ -453,12 +457,23 @@ class MainActivity : FlutterActivity() {
             }
             val item = contentResolver.insert(collection, values)
                 ?: throw IOException("Could not create Downloads entry")
-            contentResolver.openOutputStream(item)?.use { output ->
-                source.inputStream().use { input -> input.copyTo(output) }
-            } ?: throw IOException("Could not open Downloads entry")
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            contentResolver.update(item, values, null, null)
+            try {
+                contentResolver.openOutputStream(item)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IOException("Could not open Downloads entry")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                contentResolver.update(item, values, null, null)
+            } catch (error: Exception) {
+                // Remove the pending row so a failed copy cannot be adopted
+                // later as a completed episode (swarm C1-11).
+                try {
+                    contentResolver.delete(item, null, null)
+                } catch (_: Exception) {
+                    // Best-effort cleanup.
+                }
+                throw error
+            }
             return item
         }
 

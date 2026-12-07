@@ -61,6 +61,7 @@ class FakeTransport implements PaheTransport {
   final textCalls = <Uri>[];
   final pageCalls = <Uri>[];
   final bytesCalls = <Uri>[];
+  bool failText500 = false;
 
   @override
   Future<Response<String>> getText(
@@ -69,6 +70,17 @@ class FakeTransport implements PaheTransport {
     CancelToken? cancelToken,
   }) async {
     textCalls.add(uri);
+    if (failText500) {
+      throw DioException(
+        requestOptions: RequestOptions(path: uri.toString()),
+        response: Response<String>(
+          requestOptions: RequestOptions(path: uri.toString()),
+          statusCode: 500,
+          data: 'boom',
+        ),
+        type: DioExceptionType.badResponse,
+      );
+    }
     return Response<String>(
       requestOptions: RequestOptions(path: uri.toString()),
       statusCode: 200,
@@ -383,5 +395,29 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('overall retry deadline bounds total attempts (C2-14)', () async {
+    final transport = FakeTransport()..failText500 = true;
+    final client = PaheHttpClient(
+      clearance: clearance,
+      siteTransport: transport,
+      retry: const RetryPolicy(
+        attempts: 5,
+        baseDelay: Duration(milliseconds: 40),
+        overallTimeout: Duration(milliseconds: 55),
+      ),
+      sleep: Future<void>.delayed,
+    );
+
+    await expectLater(
+      client.getText(Uri.parse('https://animepahe.pw/api')),
+      throwsA(isA<NetworkException>()),
+    );
+
+    // Deadline breaks the loop well before the 5-attempt budget, and the
+    // final sleep is capped to the remaining budget instead of overrunning.
+    expect(transport.textCalls.length, lessThan(5));
+    expect(transport.textCalls.length, greaterThanOrEqualTo(2));
   });
 }

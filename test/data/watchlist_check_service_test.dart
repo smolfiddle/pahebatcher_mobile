@@ -242,6 +242,67 @@ void main() {
     expect(enqueued.single.audio, AudioVariant.dub);
   });
 
+  test('auto-relinks a dead entry once and rescans (A4-03)', () async {
+    var calls = 0;
+    final service = WatchlistCheckService(
+      fetchAnime: (sessionId, {page = 1, titleHint}) async {
+        calls++;
+        if (calls == 1) throw Exception('404 dead entry');
+        return AnimeDetail(
+          anime: anime(sessionId),
+          releases: [release(1), release(2)],
+          currentPage: 1,
+          lastPage: 1,
+          totalEpisodes: 2,
+        );
+      },
+      search: (_) async => [anime('a2')],
+      tasks: () => tasks,
+      queuePaused: () => paused,
+      enqueueMany: (a, releases) async {
+        enqueued.addAll(releases);
+        return [
+          for (final r in releases)
+            EnqueueOutcome(
+              task: task('t-${r.number}', r.number),
+              status: EnqueueStatus.queued,
+            ),
+        ];
+      },
+      watchTask: (id) => taskStream.stream.where((t) => t.taskId == id),
+      loadWatchlist: () async => List.of(stored),
+      saveWatchlist: (entries) async => stored = List.of(entries),
+      clock: () => now,
+    );
+
+    final summary = await service.check(stored);
+
+    expect(summary.newQueued, 1);
+    expect(enqueued.map((r) => r.number), [2]);
+    expect(stored.single.anime.sessionId, 'a2');
+  });
+
+  test('pending history reconciles against completed tasks (A4-15)', () async {
+    stored = [
+      WatchlistEntry(
+        anime: anime(),
+        addedAt: DateTime(2026),
+        downloadedEpisodeNumbers: const {1},
+        pendingEpisodeNumbers: const {2},
+      ),
+    ];
+    tasks = [task('done-2', 2, state: TaskState.completed)];
+    final service = buildService();
+
+    await service.check(stored);
+
+    // Episode 2 was completed while no listener was alive: the persisted
+    // pending intent records it instead of re-downloading.
+    expect(enqueued, isEmpty);
+    expect(stored.single.downloadedEpisodeNumbers, {1, 2});
+    expect(stored.single.pendingEpisodeNumbers, isEmpty);
+  });
+
   test('resetHistory clears downloaded numbers', () async {
     final service = buildService();
     await service.resetHistory(stored.single);

@@ -119,11 +119,13 @@ class DownloadNotificationService {
   /// Starts the service when needed and refreshes the notification text.
   /// Serialized through [_synchronized] (audit N7) to prevent interleaved
   /// start/stop races from unawaited listener calls.
-  Future<void> ensureRunning(String text) {
+  /// Returns whether the service is confirmed running with [text] shown
+  /// (swarm C1-15): callers must not optimistically mark it running before
+  /// a successful start, or a start failure wedges the fast-path forever.
+  Future<bool> ensureRunning(String text) {
     return _synchronized(() async {
       if (await FlutterForegroundTask.isRunningService) {
-        await _push(text, force: false);
-        return;
+        return _push(text, force: false);
       }
       if (await FlutterForegroundTask.checkNotificationPermission() !=
           NotificationPermission.granted) {
@@ -149,10 +151,11 @@ class DownloadNotificationService {
       );
       if (result is ServiceRequestFailure) {
         _lastUpdate = null;
-        return;
+        return false;
       }
       _lastUpdate = _clock();
       _lastText = text;
+      return true;
     });
   }
 
@@ -166,8 +169,8 @@ class DownloadNotificationService {
     });
   }
 
-  Future<void> _push(String text, {required bool force}) async {
-    if (text == _lastText) return;
+  Future<bool> _push(String text, {required bool force}) async {
+    if (text == _lastText) return true;
     final now = _clock();
     final last = _lastUpdate;
     if (!force && last != null && now.difference(last) < minUpdateInterval) {
@@ -187,7 +190,9 @@ class DownloadNotificationService {
           );
         }
       });
-      return;
+      // Debounced: the trailing-edge timer will push this text; the service
+      // itself is running, so report success to the caller.
+      return true;
     }
     _pendingTimer?.cancel();
     _pendingTimer = null;
@@ -199,7 +204,9 @@ class DownloadNotificationService {
     if (result is! ServiceRequestFailure) {
       _lastUpdate = now;
       _lastText = text;
+      return true;
     }
+    return false;
   }
 
   /// Aggregate progress line shared by the notification and the UI header.

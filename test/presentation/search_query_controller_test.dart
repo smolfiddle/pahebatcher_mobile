@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/data/repositories/animepahe_repository.dart';
@@ -11,12 +13,14 @@ class FakeAnimePaheRepository implements AnimePaheRepository {
   final List<String> searchCalls = [];
   List<Anime> results = const [];
   Object? searchError;
+  Completer<void>? gate;
 
   @override
   Future<List<Anime>> search(String query, {CancelToken? cancel}) async {
     searchCalls.add(query);
     final error = searchError;
     if (error != null) throw error;
+    await gate?.future;
     return results;
   }
 
@@ -55,8 +59,10 @@ void main() {
     repository = FakeAnimePaheRepository();
   });
 
-  SearchQueryController build() =>
-      SearchQueryController(repository, debounce: const Duration(milliseconds: 20));
+  SearchQueryController build() => SearchQueryController(
+    repository,
+    debounce: const Duration(milliseconds: 20),
+  );
 
   test('debounces rapid query changes to the last one', () async {
     final controller = build();
@@ -68,6 +74,39 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 60));
     expect(repository.searchCalls, ['naruto']);
     expect(controller.state.results, isEmpty);
+
+    controller.dispose();
+  });
+
+  test('previous results stay visible while the next search loads', () async {
+    Anime anime(String title) => Anime(
+      sessionId: title,
+      title: title,
+      pageUrl: Uri.parse('https://animepahe.pw/anime/$title'),
+    );
+    repository.results = [anime('Naruto')];
+    final controller = build();
+
+    controller.onQueryChanged('naruto');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(controller.state.results, hasLength(1));
+
+    final gate = Completer<void>();
+    repository.gate = gate;
+    repository.results = [anime('Bleach')];
+    controller.onQueryChanged('bleach');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    // Swarm D3-03: stale-while-revalidate — old grid stays under the
+    // loading bar instead of flashing to a full-screen spinner.
+    expect(controller.state.loading, isTrue);
+    expect(controller.state.results, hasLength(1));
+    expect(controller.state.results!.single.title, 'Naruto');
+
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.state.results!.single.title, 'Bleach');
+    expect(controller.state.loading, isFalse);
 
     controller.dispose();
   });
@@ -104,19 +143,22 @@ void main() {
     controller.dispose();
   });
 
-  test('state tracks the latest query through debounce and completion', () async {
-    final controller = build();
+  test(
+    'state tracks the latest query through debounce and completion',
+    () async {
+      final controller = build();
 
-    controller.onQueryChanged('first');
-    await Future<void>.delayed(const Duration(milliseconds: 40));
-    expect(controller.state.query, 'first');
-    expect(controller.state.results, isEmpty);
+      controller.onQueryChanged('first');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(controller.state.query, 'first');
+      expect(controller.state.results, isEmpty);
 
-    controller.onQueryChanged('second');
-    await Future<void>.delayed(const Duration(milliseconds: 40));
-    expect(controller.state.query, 'second');
-    expect(controller.state.results, isEmpty);
+      controller.onQueryChanged('second');
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(controller.state.query, 'second');
+      expect(controller.state.results, isEmpty);
 
-    controller.dispose();
-  });
+      controller.dispose();
+    },
+  );
 }

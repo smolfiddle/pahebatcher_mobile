@@ -89,15 +89,15 @@ class _ChallengeScreenState extends ConsumerState<ChallengeScreen> {
 
     final repo = ref.read(cloudflareRepositoryProvider);
     final userAgent =
-        (await controller.evaluateJavascript(source: 'navigator.userAgent'))
-            ?.toString() ??
+        (await controller.evaluateJavascript(
+          source: 'navigator.userAgent',
+        ))?.toString() ??
         '';
 
     final existing = await repo.current(force: true);
     var shouldStore = true;
     if (existing?.manual ?? false) {
-      shouldStore =
-          await _askReplaceManual() ?? false;
+      shouldStore = await _askReplaceManual() ?? false;
     }
 
     if (shouldStore) {
@@ -207,10 +207,7 @@ class _ChallengeScreenState extends ConsumerState<ChallengeScreen> {
                       ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        _status,
-                        style: theme.textTheme.titleSmall,
-                      ),
+                      child: Text(_status, style: theme.textTheme.titleSmall),
                     ),
                   ],
                 ),

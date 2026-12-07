@@ -36,7 +36,11 @@ void main() {
         completedSegments: 40,
       ),
       task(state: TaskState.queued),
-      task(state: TaskState.completed, totalSegments: 10, completedSegments: 10),
+      task(
+        state: TaskState.completed,
+        totalSegments: 10,
+        completedSegments: 10,
+      ),
     ]);
     expect(text, '1 downloading \u00b7 1 queued \u00b7 40%');
   });

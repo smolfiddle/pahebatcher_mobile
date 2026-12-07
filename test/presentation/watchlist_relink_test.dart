@@ -63,6 +63,14 @@ class MemoryWatchlistRepository extends WatchlistRepository {
   Future<void> save(List<WatchlistEntry> entries) async {
     saved = entries;
   }
+
+  @override
+  Future<List<WatchlistEntry>> update(
+    List<WatchlistEntry> Function(List<WatchlistEntry> current) transform,
+  ) async {
+    saved = transform(saved);
+    return saved;
+  }
 }
 
 void main() {

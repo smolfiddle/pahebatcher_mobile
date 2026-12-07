@@ -59,7 +59,16 @@ android {
                 signingConfigs.getByName("release")
             } else {
                 // Development fallback only. Production releases require
-                // key.properties supplied by the human release gate.
+                // key.properties supplied by the human release gate. Warn
+                // loudly (swarm B1): a mistaken release build otherwise
+                // ships debug-signed with no signal until install-as-upgrade
+                // fails on a user device.
+                logger.warn(
+                    "WARNING: android/app/key.properties not found — release " +
+                        "build will be DEBUG-signed and is not upgradable over " +
+                        "a properly signed install. Supply key.properties at " +
+                        "the human release gate for production signing."
+                )
                 signingConfigs.getByName("debug")
             }
         }

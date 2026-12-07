@@ -15,7 +15,17 @@ Future<void> atomicWrite(
   final token =
       '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 32).toRadixString(16)}';
   final temp = File('${target.path}.$token.tmp');
-  await temp.writeAsString(payload, flush: true);
-  await beforeRename?.call();
-  await temp.rename(target.path);
+  try {
+    await temp.writeAsString(payload, flush: true);
+    await beforeRename?.call();
+    await temp.rename(target.path);
+  } catch (_) {
+    // Never leak the temp file on a failed write/rename (swarm C1-20).
+    try {
+      if (await temp.exists()) await temp.delete();
+    } catch (_) {
+      // Best-effort cleanup.
+    }
+    rethrow;
+  }
 }

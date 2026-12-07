@@ -10,10 +10,10 @@
 | :--------------------- | :-------------------------------------------------------------------------------------- |
 | **Document ID**        | PBM-SPEC-001                                                                            |
 | **Title**              | PaheBatcher Mobile — Technical Specification                                            |
-| **Version**            | 1.2 (Implemented — v1.2.0 released 2026-12-01)                                           |
+| **Version**            | 1.3 (Implemented — v1.2.4 released; swarm fix round 2026-12-07)                         |
 | **Status**             | Frozen; amendments appended in place with dates                                         |
 | **Target Platform**    | Android 14 (API 34), minSdk 24, compileSdk 35                                           |
-| **Framework**          | Flutter 3.24+ / Dart 3.5+                                                               |
+| **Framework**          | Flutter 3.41.7 (pinned in CI/local; newer forces AGP 9, rejected by flutter_inappwebview_android 1.1.3) / Dart ^3.11.5 |
 | **Upstream Reference** | `smolfiddle/pahebatcher` (Python 3.11+)                                                 |
 | **Brand Asset**        | `assets/logo/colored_logo.svg`, `assets/logo/pahebatcher.svg` (credit: u/HellHarbinger) |
 | **Classification**     | Internal — Engineering                                                                  |
@@ -27,6 +27,7 @@
 | 1.0     | —    | Architecture | Full specification                      |
 | 1.1     | 2026-10-21 | smolfiddle | P3/P4 device amendments: external player, main-isolate engine, watchlist manual slice |
 | 1.2     | 2026-12-01 | smolfiddle | Owner-safe deletes, proxy re-resolve, startup clearance gate, local posters, watchlist check V1 (FR-8.2/8.3 descope reversed) |
+| 1.3     | 2026-12-07 | smolfiddle | Swarm fix round: 79 findings from the 4-agent TAM audit (downloads/network/state/UX/build) — see docs/FEEDBACK_FIX_EVIDENCE_2026-12-07.md and the 2026-12-07 amendments in §6.5/§8.4/§9.2. Body-text drift (framework pins, dependency appendix, manifest summary, test-layer reality) corrected to match the shipped code. |
 
 **Normative Language:** This document uses RFC 2119 keywords — **MUST**, **SHALL**, **SHOULD**, **MAY** — with their standard meanings.
 
@@ -64,8 +65,8 @@ Flutter engineers, Android platform engineers, QA engineers, product owners, and
 - Upstream `pahebatcher` source (Python modules: `downloader.py`, `solver.py`, `extract/*`, `store.py`, `stream.py`, `config_manager.py`)
 - `lm_video_download` — HLS engine package
 - `flutter_foreground_task` — foreground service
-- `media_kit` — playback
-- `flutter_media_store` — MediaStore export
+- Native platform channel (`MainActivity.kt`) — MediaStore publish/find/delete, external-player intents, notifications
+- External players (mpv preferred) — playback; in-app playback descoped 2026-10-21
 - `flutter_inappwebview` — WebView + native CookieManager
 - `Pal-droid/Animepahe-API` — scraping reference implementation
 
@@ -165,9 +166,8 @@ The app shall preserve the three defining traits of upstream:
 | Kwik (video host)         | External service | Critical    |
 | `lm_video_download`       | Flutter package  | Critical    |
 | `flutter_foreground_task` | Flutter package  | Critical    |
-| `media_kit` + `libmpv`    | Flutter package  | High        |
+| External player (mpv/VLC/…) | User-installed app | High      |
 | `flutter_inappwebview`    | Flutter package  | Critical    |
-| `flutter_media_store`     | Flutter package  | Medium      |
 
 ---
 
@@ -294,7 +294,8 @@ class Anime {
   final String? posterUrl;
   final Uri pageUrl;
   final int? totalEpisodes;
-  final AudioAvailability audio; // sub | dub | both
+  // NOTE (2026-12-07): no audio field on Anime — audio lives on releases
+  // (AnimeRelease.audio) and series availability (AnimeDetail.availableAudio).
 }
 
 class Episode {
@@ -799,7 +800,7 @@ if device evidence shows the main isolate is killed while the service runs.
 
 #### 8.4 Playback Subsystem
 
-**Stack:** `media_kit` (libmpv), optional `omni_player` for background playback.
+**Stack:** `media_kit` (libmpv), optional `omni_player` for background playback. *(Superseded — in-app playback descoped permanently 2026-10-21; see amendments below.)*
 
 **Track Enumeration**
 
@@ -887,7 +888,7 @@ navigation and release its site turn in `finally`, per the 8.2 amendment.
 
 **Export Path**
 
-- Copy or move MP4 into MediaStore `Movies/PaheBatcher/` using `flutter_media_store`.
+- Copy or move MP4 into MediaStore `Download/PaheBatcher/` via the native platform channel (superseded path/package corrected 2026-12-07; see amendment below).
 - Preserve original in library unless user opts to move.
 
 **Amendment 2026-10-20 (approved).** Completed episodes SHALL be published to
@@ -1054,7 +1055,7 @@ painted with the in-app NavigationBar color with contrast enforcement off
 #### 9.4 State Management
 
 - **Riverpod** for provider-based DI and reactive state.
-- Providers: `configProvider`, `clearanceProvider`, `searchProvider`, `animeProvider`, `downloadQueueProvider`, `playerProvider`, `watchlistProvider`.
+- Providers (2026-12-07 inventory): `configControllerProvider`, `clearanceGateProvider`/`clearanceValidProvider`, `searchControllerProvider`, `recentSearchesProvider`, `animeDetailControllerProvider`, `downloadRepositoryProvider`/`downloadsProvider`/`downloadTaskIndexProvider`, `watchlistControllerProvider`/`watchlistCheckServiceProvider`, `streamSessionProvider`/`activeStreamProvider`, `posterLoaderProvider`/`localPosterResolverProvider`. There is no player provider (external-player descope).
 - Download progress via `StreamProvider` fed from the service port.
 
 #### 9.5 Error & Empty State Copy
@@ -1069,24 +1070,32 @@ Each screen defines: a title, a one-line cause, and a primary action. Example:
 
 #### 10.1 Manifest Summary
 
+Actual shipped manifest (corrected 2026-12-07; earlier draft listed
+permissions the app does not declare — no ACCESS_NETWORK_STATE, no
+REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, no explicit usesCleartextTraffic):
+
 ```xml
 <manifest ...>
   <uses-permission android:name="android.permission.INTERNET"/>
-  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
-  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+      android:maxSdkVersion="28"/>
 
-  <application
-      android:name=".MainApplication"
-      android:usesCleartextTraffic="false"
-      android:requestLegacyExternalStorage="false">
+  <application android:label="pahebatcher" android:name="${applicationName}"
+      android:icon="@mipmap/ic_launcher">
 
     <service
         android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
         android:foregroundServiceType="dataSync"
+        android:exported="false"/>
+
+    <service
+        android:name=".StreamService"
+        android:foregroundServiceType="mediaPlayback"
         android:exported="false"/>
 
     <provider
@@ -1105,7 +1114,7 @@ Each screen defines: a title, a one-line cause, and a primary action. Example:
 #### 10.2 Storage Access
 
 - **Primary:** `getExternalStorageDirectory()/pahebatcher/` (no permission).
-- **Export:** `flutter_media_store` → `Movies/PaheBatcher/`.
+- **Export:** native MediaStore via the `pahebatcher/player` platform channel (`MainActivity`) → `Download/PaheBatcher/<series>/`, owner-tagged by task ID in MediaStore TITLE.
 - **No** `MANAGE_EXTERNAL_STORAGE` (avoid Play policy friction).
 
 #### 10.3 Notification Permissions
@@ -1120,8 +1129,8 @@ Each screen defines: a title, a one-line cause, and a primary action. Example:
 | `minSdkVersion`     | 24                                              |
 | `targetSdkVersion`  | 34                                              |
 | `compileSdkVersion` | 35                                              |
-| `ndk`               | Required for `media_kit` native libs            |
-| ABIs                | `arm64-v8a`, `armeabi-v7a` (if libmpv supports) |
+| `ndk`               | `flutter.ndkVersion` (floats with the local Flutter SDK) |
+| ABIs                | `arm64-v8a` (CI/release builds; armeabi-v7a not built) |
 
 ---
 
@@ -1199,11 +1208,16 @@ still owns the in-page attempts; the manual Retry action remains available.
 
 | Layer        | Tooling                  | Coverage Goal                     |
 | :----------- | :----------------------- | :-------------------------------- |
-| Domain       | `test` (pure Dart)       | 90%                               |
-| Repositories | `test` + `mocktail`      | 80%                               |
+| Domain       | `test` (pure Dart)       | 90% (target)                      |
+| Repositories | `test` (hand fakes)      | 80% (target)                      |
 | Widget       | `flutter_test`           | Key screens                       |
-| Integration  | `integration_test`       | End-to-end flows (mocked network) |
+| Integration  | —                        | Not implemented (descoped with P4, 2026-10-21) |
 | Device       | Real Android 14 hardware | Smoke + soak                      |
+
+*Reality note (2026-12-07): the shipped suite is unit + widget tests
+(194+ passing, zero-issue `flutter analyze` gated in CI). The percentage
+goals above are targets, not measured/gated coverage — no coverage tooling
+runs in CI. `integration_test/` does not exist.*
 
 #### 14.2 Critical Test Cases
 
@@ -1242,11 +1256,11 @@ record; no independent human QA pass is required.
 
 | Item         | Decision                                                                |
 | :----------- | :---------------------------------------------------------------------- |
-| Flavors      | `dev`, `prod`                                                           |
-| Signing      | CI-managed keystore; secrets in vault                                   |
-| CI           | GitHub Actions: analyze → test → build → artifact                       |
+| Flavors      | None — single flavor (`dev`/`prod` split not implemented)               |
+| Signing      | Human gate: `key.properties` supplied locally at release time, never committed. Absent files fall back to debug signing **with a loud Gradle warning** (2026-12-07). CI builds are debug-signed compile checks. |
+| CI           | GitHub Actions (SHA-pinned actions): analyze → test → debug APK + release-APK compile check |
 | Versioning   | Semantic `MAJOR.MINOR.PATCH+BUILD`                                      |
-| Distribution | Direct APK/AAB; F-Droid-compatible (no proprietary blobs beyond libmpv) |
+| Distribution | Direct APK (GitHub releases); F-Droid-compatible (no proprietary blobs) |
 | Play Store   | **Deferred** — content-policy risk given third-party media              |
 
 ---
@@ -1337,16 +1351,13 @@ N18, N19, N33) followed by the signing-identity decision for v1.1.0.
 
 | Package                   | Version | Purpose            |
 | :------------------------ | :------ | :----------------- |
-| `flutter`                 | 3.24+   | Framework          |
+| `flutter`                 | 3.41.7 (pinned) | Framework          |
 | `dio`                     | ^5.x    | HTTP               |
 | `html`                    | ^0.15.x | HTML parsing       |
 | `lm_video_download`       | ^1.0.0  | HLS engine         |
 | `flutter_foreground_task` | ^10.0.0 | Background service |
-| `media_kit`               | ^1.2.x  | Playback           |
-| `media_kit_video`         | ^1.x    | Video rendering    |
 | `flutter_inappwebview`    | ^6.x    | WebView + cookies  |
-| `flutter_media_store`     | ^1.3.x  | MediaStore export  |
-| `flutter_secure_storage`  | ^9.x    | Clearance storage  |
+| `flutter_secure_storage`  | ^11.x   | Clearance storage  |
 | `flutter_riverpod`        | ^2.x    | State              |
 | `flutter_svg`             | ^2.x    | Logo               |
 | `flutter_launcher_icons`  | ^0.13.x | Icons              |
@@ -1354,7 +1365,11 @@ N18, N19, N33) followed by the signing-identity decision for v1.1.0.
 | `uuid`                    | ^4.x    | Task IDs           |
 | `crypto`                  | ^3.x    | SHA-256            |
 | `path_provider`           | ^2.x    | Directories        |
-| `connectivity_plus`       | ^6.x    | Network state      |
+
+*Removed from the shipped dependency set (descope amendments, corrected
+2026-12-07): `media_kit`/`media_kit_video` (external-player product
+decision), `flutter_media_store` (native platform channel instead),
+`connectivity_plus` (not used).*`
 
 #### B. Python → Dart Module Mapping
 

@@ -36,6 +36,7 @@ class ConfigRepository {
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is! Map<String, dynamic>) {
         log?.call('Config root was not a JSON object, using defaults');
+        await _backupCorrupt(file);
         return const AppConfig();
       }
 
@@ -46,7 +47,20 @@ class ConfigRepository {
       );
     } catch (error) {
       log?.call('Config could not be parsed ($error), using defaults');
+      // Quarantine before the next save erases the recoverable file (A4-09;
+      // defaults-on-corrupt itself is FR-1.5-intended).
+      await _backupCorrupt(file);
       return const AppConfig();
+    }
+  }
+
+  Future<void> _backupCorrupt(File file) async {
+    try {
+      if (await file.exists()) {
+        await file.copy('${file.path}.corrupt');
+      }
+    } catch (_) {
+      // Best-effort backup.
     }
   }
 

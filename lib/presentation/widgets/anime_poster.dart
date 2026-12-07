@@ -114,6 +114,23 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
     return FutureBuilder<Uint8List?>(
       future: future,
       builder: (context, snapshot) {
+        // Loading is visually distinct from failure (swarm D3-10):
+        // previously both rendered the title block, so grids flashed
+        // titles then images and failures were indistinguishable.
+        if (snapshot.connectionState != ConnectionState.done) {
+          return Container(
+            color: theme.colorScheme.surfaceContainerHighest,
+            alignment: Alignment.center,
+            child: Semantics(
+              label: 'Loading poster for ${widget.title}',
+              child: const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          );
+        }
         final bytes = snapshot.data;
         if (bytes == null) return fallback;
         final image = Image.memory(
@@ -124,16 +141,14 @@ class _AnimePosterState extends ConsumerState<AnimePoster> {
           // resolution (often 1000px+) for tiles that render at ~200px.
           cacheWidth: 480,
           gaplessPlayback: true,
+          semanticLabel: widget.title,
           errorBuilder: (context, error, stackTrace) => fallback,
         );
         if (!widget.expanded) return image;
         return Semantics(
           button: true,
           label: 'Expand poster for ${widget.title}',
-          child: GestureDetector(
-            onTap: () => _openViewer(bytes),
-            child: image,
-          ),
+          child: GestureDetector(onTap: () => _openViewer(bytes), child: image),
         );
       },
     );

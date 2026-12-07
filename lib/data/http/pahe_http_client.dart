@@ -19,12 +19,19 @@ class RetryPolicy {
     this.baseDelay = const Duration(seconds: 1),
     this.maxDelay = const Duration(seconds: 30),
     this.jitter = 0.2,
+    this.overallTimeout = const Duration(minutes: 3),
   });
 
   final int attempts;
   final Duration baseDelay;
   final Duration maxDelay;
   final double jitter;
+
+  /// Overall wall-clock budget for one logical request across all attempts
+  /// (swarm C2-14): without it, 5 attempts × 60 s transport timeouts plus
+  /// backoff — serialized on the single WebView tail and multiplied by host
+  /// probing — could freeze the app for many minutes with no bound.
+  final Duration overallTimeout;
 
   Duration delayForAttempt(int attempt, Random random) {
     final exponential = baseDelay * pow(2, attempt - 1);
@@ -43,7 +50,17 @@ class PaheHttpClient {
     Random? random,
     Future<void> Function(Duration)? sleep,
   }) : _clearance = clearance,
-       _dio = dio ?? Dio(),
+       // The Dio fallback (hosts the WebView patterns miss) previously had
+       // NO timeouts at all — one such host could hang forever (C2-06).
+       _dio =
+           dio ??
+           Dio(
+             BaseOptions(
+               connectTimeout: const Duration(seconds: 15),
+               sendTimeout: const Duration(seconds: 60),
+               receiveTimeout: const Duration(seconds: 60),
+             ),
+           ),
        _siteTransport = siteTransport,
        _random = random ?? Random(),
        _sleep = sleep ?? Future<void>.delayed;
@@ -215,8 +232,10 @@ class PaheHttpClient {
     CancelToken? cancelToken,
   }) async {
     final attempts = maxAttempts ?? retry.attempts;
+    final deadline = DateTime.now().add(retry.overallTimeout);
     Object? lastError;
     for (var attempt = 1; attempt <= attempts; attempt++) {
+      if (attempt > 1 && DateTime.now().isAfter(deadline)) break;
       try {
         final headers = await _headers(
           attachClearance: attachClearance,
@@ -279,7 +298,13 @@ class PaheHttpClient {
         // server's full delay while it held a transport slot.
         final requested =
             _retryAfter(error) ?? retry.delayForAttempt(attempt, _random);
-        await _sleep(requested > retry.maxDelay ? retry.maxDelay : requested);
+        var delay = requested > retry.maxDelay ? retry.maxDelay : requested;
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) break;
+        if (delay > remaining) delay = remaining;
+        // Prompt cancellation (swarm C2-05): racing the sleep against the
+        // cancel token instead of waking only when the full delay elapses.
+        await _sleepCancellable(delay, cancelToken);
         if (cancelToken?.isCancelled ?? false) {
           throw DioException(
             requestOptions: error.requestOptions,
@@ -291,6 +316,11 @@ class PaheHttpClient {
     throw lastError is AppException
         ? lastError
         : NetworkException('Request failed', cause: lastError);
+  }
+
+  Future<void> _sleepCancellable(Duration delay, CancelToken? cancelToken) {
+    if (cancelToken == null) return _sleep(delay);
+    return Future.any([_sleep(delay), cancelToken.whenCancel.then((_) {})]);
   }
 
   bool _isRetryable(int? status) {
@@ -310,12 +340,13 @@ class PaheHttpClient {
 
   AppException _toAppException(DioException error) {
     final status = error.response?.statusCode;
+    // Host + path only (swarm C2-09): the full URI embeds signed query
+    // tokens, and these messages reach logs through the HLS proxy.
+    final uri = error.requestOptions.uri;
+    final where = '${uri.host}${uri.path}';
     if (status != null) {
-      return NetworkException('HTTP $status for ${error.requestOptions.uri}');
+      return NetworkException('HTTP $status for $where');
     }
-    return NetworkException(
-      'Network error for ${error.requestOptions.uri}',
-      cause: error,
-    );
+    return NetworkException('Network error for $where', cause: error);
   }
 }

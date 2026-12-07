@@ -24,11 +24,7 @@ class ActiveStreamBanner extends ConsumerWidget {
         child: ListTile(
           dense: true,
           leading: const Icon(Icons.play_circle_outline),
-          title: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
             stream.audio.label.toUpperCase(),
             style: Theme.of(context).textTheme.bodySmall,

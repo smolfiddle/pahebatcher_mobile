@@ -80,6 +80,8 @@ class WatchlistEntry {
     this.check = const WatchlistCheckSettings(),
     this.lastCheckedAt,
     this.downloadedEpisodeNumbers = const <int>{},
+    this.pendingEpisodeNumbers = const <int>{},
+    this.titleMatchFallback = false,
   });
 
   final Anime anime;
@@ -90,14 +92,23 @@ class WatchlistEntry {
   final DateTime? lastCheckedAt;
   final Set<int> downloadedEpisodeNumbers;
 
+  /// Episodes queued by a watchlist check whose completion has not yet been
+  /// recorded into [downloadedEpisodeNumbers] (swarm A4-15). Persisted at
+  /// enqueue time so a process kill (or the 4 h completion-listener window)
+  /// cannot lose the sticky-history intent; reconciled at the next check.
+  final Set<int> pendingEpisodeNumbers;
+
+  /// True only for entries migrated from the v1 bare-array schema, whose
+  /// session IDs may already be dead (swarm A4-05). Enables the title-only
+  /// fallback in [matches]; v2 entries match by session ID only, so two
+  /// distinct same-title series never collide.
+  final bool titleMatchFallback;
+
   String get titleKey => normalizeTitleKey(anime.title);
 
-  /// Matches by session ID first (exact identity), then by normalized title
-  /// as a fallback for legacy entries. Title-only matching collides for
-  /// same-title series (audit finding).
   bool matches(Anime other) {
     if (anime.sessionId == other.sessionId) return true;
-    return titleKey == normalizeTitleKey(other.title);
+    return titleMatchFallback && titleKey == normalizeTitleKey(other.title);
   }
 
   WatchlistEntry copyWith({
@@ -105,6 +116,8 @@ class WatchlistEntry {
     WatchlistCheckSettings? check,
     DateTime? lastCheckedAt,
     Set<int>? downloadedEpisodeNumbers,
+    Set<int>? pendingEpisodeNumbers,
+    bool? titleMatchFallback,
   }) {
     return WatchlistEntry(
       anime: anime ?? this.anime,
@@ -113,6 +126,9 @@ class WatchlistEntry {
       lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
       downloadedEpisodeNumbers:
           downloadedEpisodeNumbers ?? this.downloadedEpisodeNumbers,
+      pendingEpisodeNumbers:
+          pendingEpisodeNumbers ?? this.pendingEpisodeNumbers,
+      titleMatchFallback: titleMatchFallback ?? this.titleMatchFallback,
     );
   }
 
@@ -129,6 +145,8 @@ class WatchlistEntry {
       'check': check.toJson(),
       'lastCheckedAt': lastCheckedAt?.toIso8601String(),
       'downloaded': downloadedEpisodeNumbers.toList()..sort(),
+      'pending': pendingEpisodeNumbers.toList()..sort(),
+      'legacyTitleMatch': titleMatchFallback,
     };
   }
 
@@ -148,6 +166,13 @@ class WatchlistEntry {
     if (rawDownloaded is List) {
       for (final number in rawDownloaded) {
         if (number is int) downloaded.add(number);
+      }
+    }
+    final rawPending = value['pending'];
+    final pending = <int>{};
+    if (rawPending is List) {
+      for (final number in rawPending) {
+        if (number is int) pending.add(number);
       }
     }
     return WatchlistEntry(
@@ -170,6 +195,8 @@ class WatchlistEntry {
           ? DateTime.tryParse(value['lastCheckedAt'] as String)
           : null,
       downloadedEpisodeNumbers: downloaded,
+      pendingEpisodeNumbers: pending,
+      titleMatchFallback: value['legacyTitleMatch'] == true,
     );
   }
 }

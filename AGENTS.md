@@ -59,6 +59,25 @@ which file to install). Also fixed the stale Settings About version
 (1.1.2 → 1.2.4). Evidence: `docs/FEEDBACK_FIX_EVIDENCE_2026-12-07.md`.
 Device verification on Android 12 hardware is still open.
 
+The 2026-12-07 swarm fix round then addressed all 79 findings from the
+4-agent TAM audit (two correctness, one design, one architecture swarms):
+downloads (enqueue serialization, library-identity dedupe, edition filenames,
+file-based isolate remux, persisted auto-retry deadlines, MediaStore
+validation, orphan sweeps), network/streaming (proxy generation guards and
+overall refresh deadline, WebView reset/queue flushing, prompt cancellation,
+key-URI re-resolve, challenge false positives), state (serialized watchlist
+mutations, legacy-only title matching, pending-history persistence, removal
+of the plaintext manual-cookie config fields, corrupt-file quarantine),
+UX (cancelable stream dialog, stale-while-revalidate search, batch/range
+busy+validation, shared confirm/busy dialogs, provider error views), and
+build/spec (SHA-pinned CI actions, release compile check, loud debug-signing
+warning, spec drift corrections, revision 1.3). Known remainders, recorded
+in the evidence doc: the in-isolate remuxer is still bytes-in-memory inside
+the isolate, the §5.1 god-file split stays deferred (ARCH-04), and device
+verification is still open. Evidence:
+`docs/SWARM_FIX_EVIDENCE_2026-12-07.md` (217 tests green, analyze clean,
+debug+release APKs build).
+
 ## Non-negotiables
 
 - **Analyzer loop.** Run `flutter analyze` after every few files. Zero issues

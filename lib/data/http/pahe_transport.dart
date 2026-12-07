@@ -16,10 +16,7 @@ abstract class PaheTransport {
   /// Loads [uri] as a real page and returns its HTML. Needed for hosts that
   /// reject non-browser clients but cannot be reached with a cross-origin
   /// `fetch()` (Kwik).
-  Future<Response<String>> getPageHtml(
-    Uri uri, {
-    CancelToken? cancelToken,
-  });
+  Future<Response<String>> getPageHtml(Uri uri, {CancelToken? cancelToken});
 
   /// Fetches a binary payload (HLS playlist, key or segment). Media CDNs
   /// reject Dart's TLS fingerprint even with correct headers, so the WebView

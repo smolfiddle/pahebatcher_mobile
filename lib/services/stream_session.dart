@@ -9,10 +9,7 @@ import 'hls_proxy.dart';
 /// re-resolve callback (CDN tokens expire mid-playback), and a cancellable
 /// session so the UI can offer a single Stop action (2026-12-01).
 class StreamSession {
-  StreamSession({
-    required this.proxy,
-    required this.repository,
-  }) {
+  StreamSession({required this.proxy, required this.repository}) {
     // The proxy can stop itself (idle/lifetime watchdog); clear our state so
     // the in-app banner never lies about an active stream.
     proxy.onStoppedCallback = () async => _clearState();
@@ -42,11 +39,7 @@ class StreamSession {
 
   /// Starts (or replaces) the active stream. A previous stream is stopped
   /// first so only one proxy/keep-alive service is ever active.
-  Future<Uri> start(
-    AnimeRelease release,
-    int quality, {
-    StreamInfo? resolved,
-  }) {
+  Future<Uri> start(AnimeRelease release, int quality, {StreamInfo? resolved}) {
     return _synchronized(() => _start(release, quality, resolved: resolved));
   }
 
@@ -58,14 +51,15 @@ class StreamSession {
     await _stop();
     // A caller may already have resolved the stream (for audio selection).
     // Reuse it so a stream start costs one WebView round trip, not two.
-    final stream = resolved ?? await repository.resolveStream(release, quality: quality);
+    final stream =
+        resolved ?? await repository.resolveStream(release, quality: quality);
     _stream = stream;
     // The proxy calls this on CDN expiry; it must resolve the SAME release
     // and quality so the external player keeps playing the same episode.
     proxy.resolver = () => repository.resolveStream(
-          release.copyWith(audio: stream.audio),
-          quality: quality,
-        );
+      release.copyWith(audio: stream.audio),
+      quality: quality,
+    );
     try {
       final local = await proxy.start(stream);
       _localUri = local;

@@ -9,6 +9,7 @@ import 'presentation/screens/clearance_gate_screen.dart';
 import 'presentation/screens/onboarding_screen.dart';
 import 'presentation/shell/home_shell.dart';
 import 'presentation/widgets/app_logo.dart';
+import 'presentation/widgets/error_view.dart';
 import 'theme/app_theme.dart';
 
 class PaheBatcherApp extends StatelessWidget {
@@ -63,7 +64,10 @@ class _AppRoot extends ConsumerWidget {
       },
       loading: () => const Scaffold(body: Center(child: AppLogo(height: 96))),
       error: (error, stackTrace) => Scaffold(
-        body: Center(child: Text('Could not load settings: $error')),
+        body: ProviderErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(configControllerProvider),
+        ),
       ),
     );
   }

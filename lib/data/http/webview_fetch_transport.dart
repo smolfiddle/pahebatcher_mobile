@@ -55,6 +55,7 @@ class WebViewFetchTransport implements PaheTransport {
   final List<Completer<void>> _mediaWaiters = [];
   Future<void> _tail = Future<void>.value();
   Future<void> _navigationTail = Future<void>.value();
+  Future<void> _initChain = Future<void>.value();
   Future<void>? _mediaPageFuture;
   String? _mediaPageTarget;
   bool _mediaPageLoading = false;
@@ -114,13 +115,18 @@ class WebViewFetchTransport implements PaheTransport {
         uri,
         userAgent: await _browserUserAgent(controller),
         referer: kTargetUrl,
+        cancelToken: cancelToken,
       );
       if (cancelToken?.isCancelled ?? false) {
         throw _cancelled(uri);
       }
-      final result = await controller
-          .evaluateJavascript(source: 'document.documentElement.outerHTML;')
-          .timeout(requestTimeout);
+      final result = await _raceCancel(
+        controller.evaluateJavascript(
+          source: 'document.documentElement.outerHTML;',
+        ),
+        cancelToken,
+        uri,
+      ).timeout(requestTimeout);
       final html = result?.toString() ?? '';
       if (kDebugMode) {
         debugPrint(
@@ -175,6 +181,33 @@ class WebViewFetchTransport implements PaheTransport {
     );
   }
 
+  /// Races [future] against [token]'s cancellation so a user cancel is
+  /// prompt even while a WebView evaluate/load is in flight (swarm C2-05);
+  /// previously the token was only checked before/after the await, so a
+  /// hung 60 s evaluate made Stop feel broken.
+  Future<T> _raceCancel<T>(Future<T> future, CancelToken? token, Uri uri) {
+    if (token == null) return future;
+    final completer = Completer<T>();
+    unawaited(
+      token.whenCancel.then((_) {
+        if (!completer.isCompleted) {
+          completer.completeError(_cancelled(uri));
+        }
+      }),
+    );
+    unawaited(
+      future.then(
+        (value) {
+          if (!completer.isCompleted) completer.complete(value);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!completer.isCompleted) completer.completeError(error, stack);
+        },
+      ),
+    );
+    return completer.future;
+  }
+
   Future<T> _withMediaSlot<T>(Future<T> Function() action) async {
     while (true) {
       while (_siteWaiting) {
@@ -186,7 +219,16 @@ class WebViewFetchTransport implements PaheTransport {
       if (_mediaInFlight >= _mediaConcurrency) {
         final waiter = Completer<void>();
         _mediaWaiters.add(waiter);
-        await waiter.future;
+        try {
+          await waiter.future.timeout(requestTimeout);
+        } on TimeoutException catch (_) {
+          _mediaWaiters.remove(waiter);
+          throw DioException(
+            requestOptions: RequestOptions(path: ''),
+            type: DioExceptionType.connectionTimeout,
+            message: 'Media queue timed out',
+          );
+        }
         // We inherited a slot (audit N10). A site turn may have been acquired
         // while we waited; starting work now would tear down the media page
         // mid-fetch (the v1.1.0 hang class). Hand the slot back and re-check.
@@ -241,7 +283,7 @@ class WebViewFetchTransport implements PaheTransport {
     if (current == null ||
         current.scheme != referer.scheme ||
         current.host != referer.host) {
-      await _prepareMediaPage(controller, referer);
+      await _prepareMediaPage(controller, referer, cancelToken: cancelToken);
     }
     if (cancelToken?.isCancelled ?? false) {
       throw _cancelled(uri);
@@ -264,9 +306,13 @@ class WebViewFetchTransport implements PaheTransport {
       // Timeout the evaluate itself (v1.1.1 hang fix): evaluateJavascript has
       // no internal timeout, and one issued while the page is being torn
       // down never returns — parking the segment worker forever.
-      await controller
-          .evaluateJavascript(source: _bytesScript(id, uri))
-          .timeout(requestTimeout);
+      await _raceCancel(
+        controller.evaluateJavascript(
+          source: _bytesScript(id, uri, _safeMediaHeaders(headers, uri)),
+        ),
+        cancelToken,
+        uri,
+      ).timeout(requestTimeout);
       final encoded = await completer.future.timeout(requestTimeout);
       // Errors arrive as structured DioExceptions from _handleMediaResult;
       // the previous ERROR-string branches here were unreachable (P6.5
@@ -300,8 +346,9 @@ class WebViewFetchTransport implements PaheTransport {
 
   Future<void> _prepareMediaPage(
     InAppWebViewController controller,
-    Uri referer,
-  ) async {
+    Uri referer, {
+    CancelToken? cancelToken,
+  }) async {
     final target = referer.toString();
     final existing = _mediaPageFuture;
     if (_mediaPageLoading && existing != null && _mediaPageTarget == target) {
@@ -317,6 +364,7 @@ class WebViewFetchTransport implements PaheTransport {
       referer,
       userAgent: userAgent,
       referer: kTargetUrl,
+      cancelToken: cancelToken,
     );
     _mediaPageTarget = target;
     _mediaPageFuture = task;
@@ -363,6 +411,16 @@ class WebViewFetchTransport implements PaheTransport {
     InAppWebViewController? controller;
     final completer = Completer<String>();
     _imageCompleter = completer;
+    final cancel = cancelToken;
+    if (cancel != null) {
+      unawaited(
+        cancel.whenCancel.then((_) {
+          if (!completer.isCompleted) {
+            completer.completeError(_cancelled(uri));
+          }
+        }),
+      );
+    }
     // Hold a site turn across the whole image operation (P6.5 PERF-02):
     // images navigate the shared WebView just like site fetches, so the
     // in-flight media wave must drain first (v1.1.1 hang fix — this path
@@ -378,13 +436,16 @@ class WebViewFetchTransport implements PaheTransport {
         uri,
         userAgent: await _browserUserAgent(controller),
         referer: kTargetUrl,
+        cancelToken: cancelToken,
       );
       if (cancelToken?.isCancelled ?? false) {
         throw _cancelled(uri);
       }
-      await controller
-          .evaluateJavascript(source: _imageScript())
-          .timeout(requestTimeout);
+      await _raceCancel(
+        controller.evaluateJavascript(source: _imageScript()),
+        cancelToken,
+        uri,
+      ).timeout(requestTimeout);
       final encoded = await completer.future.timeout(requestTimeout);
       // Errors arrive as structured DioExceptions from _handleImageResult
       // (P6.5 ARCH-08 unified the image protocol with the media protocol).
@@ -431,7 +492,32 @@ class WebViewFetchTransport implements PaheTransport {
     return false;
   }
 
-  String _bytesScript(String id, Uri uri) {
+  /// Headers the JS fetch may actually set (swarm C2-13): forbidden-for-JS
+  /// headers (UA, Cookie, Referer, …) are dropped — the WebView's configured
+  /// UA and the media page's origin are authoritative for those — and a UA
+  /// mismatch against the active WebView UA is logged instead of silently
+  /// ignored. Everything else (future header-dependent CDN calls) is passed
+  /// through rather than dropped on the floor.
+  Map<String, String> _safeMediaHeaders(Map<String, String> headers, Uri uri) {
+    final requestedUa = headers['User-Agent'] ?? headers['user-agent'];
+    final activeUa = _activeUserAgent;
+    if (kDebugMode &&
+        requestedUa != null &&
+        activeUa != null &&
+        requestedUa != activeUa) {
+      debugPrint(
+        'WebViewFetch media UA mismatch for ${uri.host}: '
+        'requested differs from active WebView UA (browser UA wins)',
+      );
+    }
+    return {
+      for (final entry in headers.entries)
+        if (!_forbiddenHeaders.contains(entry.key.toLowerCase()))
+          entry.key: entry.value,
+    };
+  }
+
+  String _bytesScript(String id, Uri uri, Map<String, String> headers) {
     // FileReader.readAsDataURL (P6.5 PERF-05) replaces the O(n) JS string
     // build (`binary += String.fromCharCode(...)`) + full btoa: the native
     // encoder avoids several full-size copies per multi-MB segment on both
@@ -439,7 +525,7 @@ class WebViewFetchTransport implements PaheTransport {
     return '''
 (function() {
   var id = ${jsonEncode(id)};
-  fetch(${jsonEncode(uri.toString())}, {method: 'GET', credentials: 'omit'})
+  fetch(${jsonEncode(uri.toString())}, {method: 'GET', credentials: 'omit', headers: ${jsonEncode(headers)}})
     .then(function(response) {
       var status = response.status;
       return response.blob().then(function(blob) {
@@ -500,9 +586,16 @@ class WebViewFetchTransport implements PaheTransport {
     Uri uri, {
     String? userAgent,
     String? referer,
+    CancelToken? cancelToken,
   }) {
     final task = _navigationTail.then(
-      (_) => _navigate(controller, uri, userAgent: userAgent, referer: referer),
+      (_) => _navigate(
+        controller,
+        uri,
+        userAgent: userAgent,
+        referer: referer,
+        cancelToken: cancelToken,
+      ),
     );
     _navigationTail = task.then((_) {}, onError: (_) {});
     return task;
@@ -513,6 +606,7 @@ class WebViewFetchTransport implements PaheTransport {
     Uri uri, {
     String? userAgent,
     String? referer,
+    CancelToken? cancelToken,
   }) async {
     final load = Completer<void>();
     _pageLoad = load;
@@ -527,7 +621,7 @@ class WebViewFetchTransport implements PaheTransport {
           headers: headers.isEmpty ? null : headers,
         ),
       );
-      await load.future.timeout(requestTimeout);
+      await _raceCancel(load.future, cancelToken, uri).timeout(requestTimeout);
     } on TimeoutException catch (error) {
       throw DioException(
         requestOptions: RequestOptions(path: uri.toString()),
@@ -629,6 +723,19 @@ class WebViewFetchTransport implements PaheTransport {
     final id = (++_nextId).toString();
     final completer = Completer<Response<String>>();
     _pending[id] = (completer: completer, uri: uri);
+    // Prompt cancellation (swarm C2-05): complete the pending request as
+    // cancelled immediately instead of waiting out the 60 s timeout.
+    final cancel = cancelToken;
+    if (cancel != null) {
+      unawaited(
+        cancel.whenCancel.then((_) {
+          final pending = _pending.remove(id);
+          if (pending != null && !pending.completer.isCompleted) {
+            pending.completer.completeError(_cancelled(uri));
+          }
+        }),
+      );
+    }
 
     final safeHeaders = Map<String, String>.from(headers)
       ..removeWhere((key, _) => _forbiddenHeaders.contains(key.toLowerCase()));
@@ -638,11 +745,13 @@ class WebViewFetchTransport implements PaheTransport {
       // evaluate on a navigating/destroyed page can never call back, and
       // this runs serialized on the tail — one parked evaluate would block
       // every later site fetch and image load forever.
-      await controller
-          .evaluateJavascript(
-            source: _script(id: id, uri: uri, headers: safeHeaders),
-          )
-          .timeout(requestTimeout);
+      await _raceCancel(
+        controller.evaluateJavascript(
+          source: _script(id: id, uri: uri, headers: safeHeaders),
+        ),
+        cancelToken,
+        uri,
+      ).timeout(requestTimeout);
       final response = await completer.future.timeout(requestTimeout);
       if (cancelToken?.isCancelled ?? false) {
         throw _cancelled(uri);
@@ -696,7 +805,18 @@ class WebViewFetchTransport implements PaheTransport {
 ''';
   }
 
-  Future<InAppWebViewController> _ensureWebView() async {
+  /// Serialized through [_initChain] (swarm C2-15): the UA-change reset and
+  /// the init-failure reset both ran unlocked while other callers awaited
+  /// the shared init future, so a reset could dispose a just-created
+  /// WebView or orphan an awaiter into a 30 s stall. Every call now runs
+  /// exclusively, then re-checks the controller state.
+  Future<InAppWebViewController> _ensureWebView() {
+    final task = _initChain.then((_) => _ensureWebViewLocked());
+    _initChain = task.then((_) {}, onError: (_) {});
+    return task;
+  }
+
+  Future<InAppWebViewController> _ensureWebViewLocked() async {
     final clearance = await _clearance.current();
     final desiredUserAgent = clearance?.userAgent;
     final controller = _controller;
@@ -938,7 +1058,17 @@ class WebViewFetchTransport implements PaheTransport {
     final turn = _siteTurn;
     _siteTurn = null;
     if (turn != null && !turn.isCompleted) turn.complete();
+    // Flush the media queue too (swarm C2-02): waiters parked with no
+    // timeout and drain-waiters on _mediaDrain previously hung forever
+    // after a UA-change reset, wedging every later media fetch.
+    for (final waiter in _mediaWaiters) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+    _mediaWaiters.clear();
+    _mediaInFlight = 0;
+    final drain = _mediaDrain;
     _mediaDrain = null;
+    if (drain != null && !drain.isCompleted) drain.complete();
     final image = _imageCompleter;
     if (image != null && !image.isCompleted) {
       image.completeError(_cancelled(Uri.parse(kTargetUrl)));

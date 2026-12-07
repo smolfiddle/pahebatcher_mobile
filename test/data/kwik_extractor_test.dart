@@ -38,10 +38,7 @@ void main() {
       const html =
           "<script>eval(\"var s='https:\\/\\/cdn.kwik.si\\/e1.uwu.m3u8';\");"
           '</script>';
-      expect(
-        extractor.extractM3u8(html),
-        'https://cdn.kwik.si/e1.uwu.m3u8',
-      );
+      expect(extractor.extractM3u8(html), 'https://cdn.kwik.si/e1.uwu.m3u8');
     });
 
     test('falls back to a source tag', () {

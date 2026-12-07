@@ -28,7 +28,16 @@ class ConfigController extends StateNotifier<AsyncValue<AppConfig>> {
   Future<void> update(AppConfig Function(AppConfig current) transform) async {
     final current = state.valueOrNull ?? const AppConfig();
     final next = transform(current);
+    final previous = state;
     state = AsyncValue.data(next);
-    await _repository.save(next);
+    try {
+      await _repository.save(next);
+    } catch (_) {
+      // Roll back the optimistic state (swarm A4-08), mirroring the
+      // watchlist controller: Settings must never show a config that was
+      // not actually persisted.
+      state = previous;
+      rethrow;
+    }
   }
 }

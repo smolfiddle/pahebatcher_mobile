@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/errors.dart';
 import '../providers/network_providers.dart';
+import '../widgets/app_feedback.dart';
 
 class ManualClearanceScreen extends ConsumerStatefulWidget {
   const ManualClearanceScreen({super.key});
@@ -33,23 +34,46 @@ class _ManualClearanceScreenState extends ConsumerState<ManualClearanceScreen> {
     try {
       await ref
           .read(cloudflareRepositoryProvider)
-          .setManual(
-            _cookieController.text,
-            _userAgentController.text,
-          );
+          .setManual(_cookieController.text, _userAgentController.text);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on AppException catch (error) {
+      if (!mounted) return;
       setState(() {
         _saving = false;
         _error = error.message;
+      });
+    } catch (_) {
+      // Catch-all (swarm D3-13): a non-AppException used to leave _saving
+      // true forever, wedging the button on "Saving...".
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Could not save the clearance. Please try again.';
       });
     }
   }
 
   Future<void> _clear() async {
+    // Confirm first (swarm D3-13): this destroys the only working
+    // clearance in one tap.
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Clear stored clearance?',
+      content:
+          'The stored browser cookie will be deleted. The next protected '
+          'request will ask you to solve the browser check again.',
+      confirmLabel: 'Clear',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
     await ref.read(cloudflareRepositoryProvider).invalidate();
     if (!mounted) return;
+    setState(() {
+      _cookieController.clear();
+      _userAgentController.clear();
+      _error = null;
+    });
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('Stored clearance cleared')));

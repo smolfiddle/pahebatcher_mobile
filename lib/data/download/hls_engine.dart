@@ -36,6 +36,11 @@ class HlsEngine {
   HlsEngine({required PaheHttpClient http}) : _http = http;
 
   final PaheHttpClient _http;
+
+  /// Bounded FIFO key cache (swarm C1-22): entries are evicted on decrypt
+  /// failure and when capacity is exceeded, so a rotated key at the same
+  /// URI or an unbounded key set cannot poison/thrash the process.
+  static const int _keyCacheCapacity = 32;
   final Map<String, Future<Uint8List>> _keyCache = {};
 
   Future<HlsPlan> resolvePlan(
@@ -60,10 +65,7 @@ class HlsEngine {
       content = await _fetchText(playlistUrl, headers, cancel);
     }
 
-    final media = HlsParser.parseMediaPlaylist(
-      content,
-      playlistUrl.toString(),
-    );
+    final media = HlsParser.parseMediaPlaylist(content, playlistUrl.toString());
     if (media.segments.isEmpty) {
       throw const ExtractionException('Media playlist has no segments');
     }
@@ -91,18 +93,24 @@ class HlsEngine {
 
     // Fetch the key without the caller's CancelToken (audit N14): a shared
     // key future must not fail for every sharer when one task is paused.
-    final keyFuture = _keyCache.putIfAbsent(
-      keyUri.toString(),
-      () => _fetchBytes(keyUri, headers, null),
-    );
+    // Keyed by URI + referer (the same key URL under a different referer is
+    // a different fetch context).
+    final cacheKey = '$keyUri|${headers['Referer'] ?? ''}';
+    final keyFuture = _keyCache.putIfAbsent(cacheKey, () {
+      if (_keyCache.length >= _keyCacheCapacity) {
+        _keyCache.remove(_keyCache.keys.first);
+      }
+      return _fetchBytes(keyUri, headers, null);
+    });
     final Uint8List keyBytes;
     try {
       keyBytes = await keyFuture;
     } catch (_) {
-      _keyCache.remove(keyUri.toString());
+      _keyCache.remove(cacheKey);
       rethrow;
     }
     if (keyBytes.length != 16) {
+      _keyCache.remove(cacheKey);
       throw ExtractionException(
         'Decryption key for ${keyUri.host} is ${keyBytes.length} bytes, '
         'expected 16',
@@ -113,14 +121,22 @@ class HlsEngine {
     // and with the engine deliberately on the main isolate (spec 8.3
     // amendment) that landed on the UI thread. Only primitives cross the
     // boundary; the key config is rebuilt inside.
-    return decryptSegmentInIsolate(
-      data,
-      keyBytes,
-      keyUri.toString(),
-      plan.ivHex,
-      index,
-      plan.mediaSequence,
-    );
+    try {
+      return await decryptSegmentInIsolate(
+        data,
+        keyBytes,
+        keyUri.toString(),
+        plan.ivHex,
+        index,
+        plan.mediaSequence,
+      );
+    } catch (_) {
+      // A decrypt failure likely means a stale/rotated cached key: evict so
+      // the next segment re-fetches instead of failing for the process
+      // lifetime (swarm C1-22).
+      _keyCache.remove(cacheKey);
+      rethrow;
+    }
   }
 
   Future<String> _fetchText(
@@ -200,11 +216,7 @@ Future<Uint8List> decryptSegmentInIsolate(
     return HlsDecryptor.decrypt(
       encryptedData: data,
       keyBytes: keyBytes,
-      keyConfig: HlsEncryptionKey(
-        method: 'AES-128',
-        url: keyUrl,
-        ivHex: ivHex,
-      ),
+      keyConfig: HlsEncryptionKey(method: 'AES-128', url: keyUrl, ivHex: ivHex),
       segmentIndex: segmentIndex,
       mediaSequenceStart: mediaSequenceStart,
     );

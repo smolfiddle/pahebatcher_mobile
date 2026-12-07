@@ -398,7 +398,9 @@ class DefaultAnimePaheRepository implements AnimePaheRepository {
       audio: isDub ? AudioVariant.dub : AudioVariant.sub,
       headers: {'User-Agent': userAgent, 'Referer': kwikUri.toString()},
       resolvedAt: _clock(),
-      ttl: const Duration(hours: 1),
+      // CDN tokens live ~60 s (see hls_proxy token refresh); a 1 h TTL let
+      // download resolution reuse dead URLs for up to an hour (C2-08).
+      ttl: const Duration(seconds: 90),
       title: release.title,
       fansub: fansub,
     );

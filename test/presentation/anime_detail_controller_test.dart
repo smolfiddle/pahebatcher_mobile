@@ -20,7 +20,9 @@ class _PaginatedFakeRepository implements AnimePaheRepository {
   AnimeDetail _page(int page) {
     final lastPage = (totalEpisodes / perPage).ceil();
     final first = (page - 1) * perPage + 1;
-    final last = totalEpisodes < page * perPage ? totalEpisodes : page * perPage;
+    final last = totalEpisodes < page * perPage
+        ? totalEpisodes
+        : page * perPage;
     return AnimeDetail(
       anime: Anime(
         sessionId: 'anime-1',
@@ -111,7 +113,10 @@ void main() {
     final repository = _PaginatedFakeRepository();
     final controller = AnimeDetailController(repository, 'anime-1');
     await controller.loadInitial();
-    expect(controller.state.audioAvailability, {AudioVariant.sub, AudioVariant.dub});
+    expect(controller.state.audioAvailability, {
+      AudioVariant.sub,
+      AudioVariant.dub,
+    });
 
     await controller.loadMore();
 

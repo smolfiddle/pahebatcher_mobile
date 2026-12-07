@@ -64,9 +64,7 @@ void main() {
 
   test('invalid keys are substituted and logged', () async {
     final file = await repository.configFile();
-    await file.writeAsString(
-      jsonEncode({'maxParallel': 100, 'quality': '8k'}),
-    );
+    await file.writeAsString(jsonEncode({'maxParallel': 100, 'quality': '8k'}));
     final config = await repository.load();
     expect(config.maxParallel, 2);
     expect(config.quality, VideoQuality.p1080);

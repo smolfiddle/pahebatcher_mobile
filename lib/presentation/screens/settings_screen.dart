@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +8,9 @@ import '../../data/repositories/clearance_store.dart';
 import '../../domain/models/app_config.dart';
 import '../providers/config_providers.dart';
 import '../providers/network_providers.dart';
+import '../widgets/app_feedback.dart';
 import '../widgets/app_logo.dart';
+import '../widgets/error_view.dart';
 import 'manual_clearance_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -20,8 +24,10 @@ class SettingsScreen extends ConsumerWidget {
       body: configAsync.when(
         data: (config) => _SettingsBody(config: config),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stackTrace) =>
-            Center(child: Text('Could not load settings: $error')),
+        error: (error, stackTrace) => ProviderErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(configControllerProvider),
+        ),
       ),
     );
   }
@@ -32,8 +38,23 @@ class _SettingsBody extends ConsumerWidget {
 
   final AppConfig config;
 
-  void _update(WidgetRef ref, AppConfig Function(AppConfig) transform) {
-    ref.read(configControllerProvider.notifier).update(transform);
+  Future<void> _update(
+    BuildContext context,
+    WidgetRef ref,
+    AppConfig Function(AppConfig) transform,
+  ) async {
+    try {
+      await ref.read(configControllerProvider.notifier).update(transform);
+    } on Object catch (error) {
+      // The controller rolled the optimistic value back; say so instead of
+      // silently appearing to apply (swarm A4-08/D3-18).
+      if (context.mounted) {
+        showAppSnackBar(
+          context,
+          'Setting not saved: ${friendlyErrorMessage(error)}',
+        );
+      }
+    }
   }
 
   @override
@@ -47,10 +68,17 @@ class _SettingsBody extends ConsumerWidget {
           subtitle: Text(config.quality.label),
           trailing: DropdownButton<VideoQuality>(
             key: const ValueKey('settings-quality'),
+            // ≥48dp tap target (swarm D3-16): the bare button was a thumb
+            // magnet for misses.
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             value: config.quality,
             onChanged: (value) {
               if (value == null) return;
-              _update(ref, (current) => current.copyWith(quality: value));
+              _update(
+                context,
+                ref,
+                (current) => current.copyWith(quality: value),
+              );
             },
             items: VideoQuality.values
                 .map(
@@ -78,6 +106,7 @@ class _SettingsBody extends ConsumerWidget {
             },
             onSelectionChanged: (selection) {
               _update(
+                context,
                 ref,
                 (current) => current.copyWith(audio: selection.first),
               );
@@ -91,8 +120,11 @@ class _SettingsBody extends ConsumerWidget {
           min: 1,
           max: AppConfig.maxParallelCeiling,
           label: '${config.maxParallel}',
-          onChanged: (value) =>
-              _update(ref, (current) => current.copyWith(maxParallel: value)),
+          onChanged: (value) => _update(
+            context,
+            ref,
+            (current) => current.copyWith(maxParallel: value),
+          ),
         ),
         _SliderTile(
           key: const ValueKey('settings-hls-workers'),
@@ -101,8 +133,11 @@ class _SettingsBody extends ConsumerWidget {
           min: 1,
           max: AppConfig.hlsWorkersCeiling,
           label: '${config.hlsWorkers}',
-          onChanged: (value) =>
-              _update(ref, (current) => current.copyWith(hlsWorkers: value)),
+          onChanged: (value) => _update(
+            context,
+            ref,
+            (current) => current.copyWith(hlsWorkers: value),
+          ),
         ),
         _SliderTile(
           key: const ValueKey('settings-resolve-ahead'),
@@ -111,34 +146,45 @@ class _SettingsBody extends ConsumerWidget {
           min: 0,
           max: AppConfig.resolveAheadCeiling,
           label: '${config.resolveAhead}',
-          onChanged: (value) =>
-              _update(ref, (current) => current.copyWith(resolveAhead: value)),
+          onChanged: (value) => _update(
+            context,
+            ref,
+            (current) => current.copyWith(resolveAhead: value),
+          ),
         ),
         SwitchListTile(
           key: const ValueKey('settings-keep-temp'),
           title: const Text('Keep segment files'),
           subtitle: const Text('Retain temp segments after assembly'),
           value: config.keepTemp,
-          onChanged: (value) =>
-              _update(ref, (current) => current.copyWith(keepTemp: value)),
+          onChanged: (value) => _update(
+            context,
+            ref,
+            (current) => current.copyWith(keepTemp: value),
+          ),
         ),
         SwitchListTile(
           key: const ValueKey('settings-auto-retry'),
           title: const Text('Automatic retries'),
           subtitle: const Text('Exponential backoff on failed segments'),
           value: config.autoRetry,
-          onChanged: (value) =>
-              _update(ref, (current) => current.copyWith(autoRetry: value)),
+          onChanged: (value) => _update(
+            context,
+            ref,
+            (current) => current.copyWith(autoRetry: value),
+          ),
         ),
         const _SectionHeader('Network and cache'),
         ListTile(
           title: const Text('Search cache TTL'),
           trailing: DropdownButton<int>(
             key: const ValueKey('settings-cache-ttl'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             value: config.cacheTtlMinutes,
             onChanged: (value) {
               if (value == null) return;
               _update(
+                context,
                 ref,
                 (current) => current.copyWith(cacheTtlMinutes: value),
               );
@@ -157,10 +203,12 @@ class _SettingsBody extends ConsumerWidget {
           title: const Text('Clearance validity'),
           trailing: DropdownButton<int>(
             key: const ValueKey('settings-clearance-ttl'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             value: config.clearanceTtlHours,
             onChanged: (value) {
               if (value == null) return;
               _update(
+                context,
                 ref,
                 (current) => current.copyWith(clearanceTtlHours: value),
               );
@@ -179,10 +227,15 @@ class _SettingsBody extends ConsumerWidget {
         ListTile(
           leading: const Icon(Icons.folder_outlined),
           title: const Text('Download location'),
+          // Read-only display (this value comes from the config file); the
+          // repository reads it once at startup, so say so instead of
+          // looking like a tappable picker (swarm D3-16/A4-11).
           subtitle: Text(
             config.outputDir.isEmpty
                 ? 'Default app storage (no permission needed)'
-                : config.outputDir,
+                : '${config.outputDir} · applies on next app restart',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
         const _SectionHeader('Diagnostics'),
@@ -215,14 +268,16 @@ class _SettingsBody extends ConsumerWidget {
   }
 
   Future<void> _copyConfig(BuildContext context) async {
-    final redacted = Map<String, dynamic>.from(config.toJson())
-      ..['manualCookie'] = config.manualCookie == null ? null : '<set>'
-      ..['manualUserAgent'] = config.manualUserAgent == null ? null : '<set>';
-    await Clipboard.setData(ClipboardData(text: redacted.toString()));
+    // No secret-shaped fields exist in AppConfig anymore (swarm A4-07);
+    // the snapshot is safe to copy as-is.
+    final redacted = Map<String, dynamic>.from(config.toJson());
+    await Clipboard.setData(
+      ClipboardData(text: const JsonEncoder.withIndent('  ').convert(redacted)),
+    );
     if (!context.mounted) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(const SnackBar(content: Text('Redacted config copied')));
+    ).showSnackBar(const SnackBar(content: Text('Config copied to clipboard')));
   }
 }
 

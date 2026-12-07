@@ -3,10 +3,16 @@ class TtlCache<K, V> {
     required this.ttl,
     DateTime Function()? clock,
     Duration Function()? ttlOverride,
+    this.maxEntries = 256,
   }) : _ttlOverride = ttlOverride,
        _clock = clock ?? DateTime.now;
 
   final Duration ttl;
+
+  /// Hard bound (swarm A4-16): eviction previously happened only on access,
+  /// so distinct keys accumulated for the app's lifetime. Insertion-order
+  /// eviction of the eldest entry when full.
+  final int maxEntries;
 
   /// Live TTL source (P6.5 ARCH-15): when provided, each lookup reads the
   /// current TTL so config changes apply without rebuilding the cache.
@@ -30,7 +36,13 @@ class TtlCache<K, V> {
   }
 
   void set(K key, V value) {
+    final isNewKey = !_entries.containsKey(key);
     _entries[key] = _CacheEntry(value: value, storedAt: _clock());
+    if (isNewKey) {
+      while (_entries.length > maxEntries) {
+        _entries.remove(_entries.keys.first);
+      }
+    }
   }
 
   void invalidate([K? key]) {

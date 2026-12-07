@@ -25,11 +25,22 @@ class AnimePaheParser {
   List<Anime> parseSearch(Map<String, dynamic> json, {required Uri base}) {
     final raw = json['data'];
     if (raw is! List) return const [];
-    return raw
+    final results = raw
         .whereType<Map<String, dynamic>>()
         .map((item) => parseSearchItem(item, base: base))
         .whereType<Anime>()
         .toList();
+    // Drift tripwire (swarm C2-11, mirrors the release-path ARCH-02 guard):
+    // a non-empty data list that parses to zero items means the site shape
+    // changed — surface a diagnosable error instead of a silent
+    // "no results". A genuinely empty result set (data: []) stays empty.
+    if (raw.isNotEmpty && results.isEmpty) {
+      throw const ParseException(
+        'Search payload listed items but none parsed; '
+        'the site shape may have changed',
+      );
+    }
+    return results;
   }
 
   Anime? parseSearchItem(Map<String, dynamic> item, {required Uri base}) {

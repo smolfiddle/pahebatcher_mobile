@@ -75,10 +75,7 @@ class SegmentManifest {
 
   Map<String, dynamic> toJson() => {
     'taskId': taskId,
-    'episode': {
-      'number': episodeNumber,
-      'sessionId': episodeSessionId,
-    },
+    'episode': {'number': episodeNumber, 'sessionId': episodeSessionId},
     'audio': audio.name,
     'quality': qualityLabel,
     'totalSegments': totalSegments,
@@ -162,11 +159,15 @@ class SegmentStore {
           jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
       return SegmentManifest.fromJson(json);
     } on FormatException catch (error) {
-      throw StorageException('Manifest is not valid JSON for $taskId',
-          cause: error);
+      throw StorageException(
+        'Manifest is not valid JSON for $taskId',
+        cause: error,
+      );
     } on TypeError catch (error) {
-      throw StorageException('Manifest has wrong shape for $taskId',
-          cause: error);
+      throw StorageException(
+        'Manifest has wrong shape for $taskId',
+        cause: error,
+      );
     }
   }
 
@@ -271,6 +272,11 @@ class SegmentStore {
       await temp.delete();
     }
   }
+
+  /// Segment files in index order, for file-based remux (swarm C1-06) so
+  /// assembly never materializes the whole episode on the main isolate.
+  List<File> segmentFiles(int totalSegments) =>
+      List.generate(totalSegments, segmentFile);
 
   /// Concatenated decrypted bytes in index order. Throws if any file is
   /// missing.

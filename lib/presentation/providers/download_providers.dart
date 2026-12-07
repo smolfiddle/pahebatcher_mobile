@@ -40,6 +40,17 @@ String episodeDownloadKey(
   edition: edition,
 );
 
+/// Library-identity key for badge lookup (swarm C1-16): session IDs rotate,
+/// so the presentation index must key by the same identity the repository
+/// dedupes on, or completed badges vanish after rotation.
+String episodeLibraryKey(
+  String title,
+  int episodeNumber,
+  AudioVariant audio, {
+  String? edition,
+}) =>
+    DownloadTask.buildLibraryKey(title, episodeNumber, audio, edition: edition);
+
 final downloadNotificationServiceProvider =
     Provider<DownloadNotificationService>((ref) {
       return DownloadNotificationService();
@@ -89,9 +100,7 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
     // Default output goes to the public Download/PaheBatcher folder. A
     // configured outputDir keeps the legacy app-private behaviour.
     publish: configured.isEmpty ? const DownloadDestination().publish : null,
-    findPublished: configured.isEmpty
-        ? const DownloadDestination().find
-        : null,
+    findPublished: configured.isEmpty ? const DownloadDestination().find : null,
     posterBytes: (url) => ref.read(posterLoaderProvider).load(url),
   );
 
@@ -113,17 +122,27 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
   var serviceRunning = false;
   var lastNotificationText = '';
   final completedIds = <String>{};
+  // Seed silently from the first snapshot (swarm C1-04): restored tasks
+  // are already completed history, and notifying for each of them flooded
+  // the shade on every launch. Only live transitions notify.
+  var completionSeeded = false;
   final subscription = repository.watchTasks().listen((tasks) {
+    final seeding = !completionSeeded;
+    completionSeeded = true;
     for (final task in tasks) {
-      if (task.state == TaskState.completed && completedIds.add(task.taskId)) {
-        unawaited(
-          DownloadNotificationService.showCompletion(
-            'Download complete',
-            'E${task.episodeNumber.toString().padLeft(3, '0')} '
-            '${task.animeTitle}',
-          ),
-        );
-      } else if (task.state != TaskState.completed) {
+      if (task.state == TaskState.completed) {
+        if (seeding) {
+          completedIds.add(task.taskId);
+        } else if (completedIds.add(task.taskId)) {
+          unawaited(
+            DownloadNotificationService.showCompletion(
+              'Download complete',
+              'E${task.episodeNumber.toString().padLeft(3, '0')} '
+                  '${task.animeTitle}',
+            ),
+          );
+        }
+      } else {
         completedIds.remove(task.taskId);
       }
     }
@@ -140,10 +159,18 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
     // Fast path (P6.5 PERF-07): with the service known-running and an
     // unchanged aggregate text, skip the isRunningService method-channel
     // round trip that ensureRunning performs before its own text compare.
+    // Only a CONFIRMED start marks the service running (swarm C1-15);
+    // otherwise the next emission retries instead of wedging on the
+    // fast-path with no foreground service behind it.
     if (serviceRunning && text == lastNotificationText) return;
-    serviceRunning = true;
-    lastNotificationText = text;
-    unawaited(service.ensureRunning(text));
+    unawaited(
+      service.ensureRunning(text).then((started) {
+        if (started) {
+          serviceRunning = true;
+          lastNotificationText = text;
+        }
+      }),
+    );
   });
   ref.onDispose(() {
     DownloadNotificationService.onAction = null;
@@ -169,8 +196,8 @@ final downloadTaskIndexProvider = Provider<Map<String, DownloadTask>>((ref) {
       ref.watch(downloadsProvider).valueOrNull ?? const <DownloadTask>[];
   final index = <String, DownloadTask>{};
   for (final task in tasks) {
-    final key = episodeDownloadKey(
-      task.animeSessionId,
+    final key = episodeLibraryKey(
+      task.animeTitle,
       task.episodeNumber,
       task.audio,
       edition: task.edition,

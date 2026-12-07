@@ -29,24 +29,24 @@ class EmptyState extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-            Opacity(
-              opacity: 0.85,
-              child: AppLogo(height: 96, semanticLabel: 'PaheBatcher'),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              title,
-              style: theme.textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              Opacity(
+                opacity: 0.85,
+                child: AppLogo(height: 96, semanticLabel: 'PaheBatcher'),
               ),
-              textAlign: TextAlign.center,
-            ),
+              const SizedBox(height: 20),
+              Text(
+                title,
+                style: theme.textTheme.titleLarge,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                message,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                textAlign: TextAlign.center,
+              ),
               if (action != null) ...[const SizedBox(height: 20), action!],
             ],
           ),

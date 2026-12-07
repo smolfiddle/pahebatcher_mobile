@@ -7,6 +7,7 @@ import '../../domain/models/download_task.dart';
 import '../../domain/title_key.dart';
 import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/app_feedback.dart';
 import '../widgets/auto_retry_failed.dart';
 import '../widgets/error_view.dart';
 import '../widgets/task_helpers.dart';
@@ -38,9 +39,7 @@ class DownloadSeriesScreen extends ConsumerWidget {
     // Re-lookup by animeSessionId so live updates replace the stale snapshot.
     final groupTitleKey = normalizeTitleKey(group.title);
     final current = groupDownloadsBySeries(
-      tasks.where(
-        (t) => normalizeTitleKey(t.animeTitle) == groupTitleKey,
-      ),
+      tasks.where((t) => normalizeTitleKey(t.animeTitle) == groupTitleKey),
     );
     final live = current.isNotEmpty ? current.first : group;
     final episodes = live.tasks.toList()
@@ -61,27 +60,36 @@ class DownloadSeriesScreen extends ConsumerWidget {
               key: const ValueKey('series-queue-menu'),
               tooltip: 'Series actions',
               onSelected: (action) async {
-                final repository = await ref.read(
-                  downloadRepositoryProvider.future,
-                );
-                final ids = episodes.map((task) => task.taskId).toList();
-                final message = switch (action) {
-                  _SeriesAction.pauseAll => 'Series downloads paused',
-                  _SeriesAction.resumeAll => 'Series downloads resumed',
-                  _SeriesAction.retryFailed => 'Failed episodes re-queued',
-                };
-                switch (action) {
-                  case _SeriesAction.pauseAll:
-                    await repository.pauseMany(ids);
-                  case _SeriesAction.resumeAll:
-                    await repository.resumeMany(ids);
-                  case _SeriesAction.retryFailed:
-                    await repository.retryMany(ids);
-                }
-                if (context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text(message)));
+                try {
+                  final repository = await ref.read(
+                    downloadRepositoryProvider.future,
+                  );
+                  final ids = episodes.map((task) => task.taskId).toList();
+                  final message = switch (action) {
+                    _SeriesAction.pauseAll => 'Series downloads paused',
+                    _SeriesAction.resumeAll => 'Series downloads resumed',
+                    _SeriesAction.retryFailed => 'Failed episodes re-queued',
+                  };
+                  switch (action) {
+                    case _SeriesAction.pauseAll:
+                      await repository.pauseMany(ids);
+                    case _SeriesAction.resumeAll:
+                      await repository.resumeMany(ids);
+                    case _SeriesAction.retryFailed:
+                      await repository.retryMany(ids);
+                  }
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text(message)));
+                  }
+                } on Object catch (error) {
+                  if (context.mounted) {
+                    showAppSnackBar(
+                      context,
+                      'Series action failed: ${friendlyErrorMessage(error)}',
+                    );
+                  }
                 }
               },
               itemBuilder: (context) => [
@@ -116,33 +124,42 @@ class DownloadSeriesScreen extends ConsumerWidget {
             ),
         ],
       ),
-      body: ListView(
+      // Lazy builder (swarm D3-09): the eager children list rebuilt and
+      // constructed every tile on every 1 Hz progress emission.
+      body: ListView.builder(
         padding: const EdgeInsets.only(bottom: 24),
-        children: [
-          AutoRetryFailed(animeTitle: live.title),
-          _Header(group: live),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Row(
-              children: [
-                Text(
-                  '${episodes.length} '
-                  '${episodes.length == 1 ? 'episode' : 'episodes'}',
-                  style: theme.textTheme.titleSmall,
-                ),
-                const Spacer(),
-                if (live.failedCount > 0)
-                  Text(
-                    '${live.failedCount} failed',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.error,
+        itemCount: episodes.length + 3,
+        itemBuilder: (context, index) {
+          switch (index) {
+            case 0:
+              return AutoRetryFailed(animeTitle: live.title);
+            case 1:
+              return _Header(group: live);
+            case 2:
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Row(
+                  children: [
+                    Text(
+                      '${episodes.length} '
+                      '${episodes.length == 1 ? 'episode' : 'episodes'}',
+                      style: theme.textTheme.titleSmall,
                     ),
-                  ),
-              ],
-            ),
-          ),
-          for (final task in episodes) _EpisodeTile(task: task),
-        ],
+                    const Spacer(),
+                    if (live.failedCount > 0)
+                      Text(
+                        '${live.failedCount} failed',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            default:
+              return _EpisodeTile(task: episodes[index - 3]);
+          }
+        },
       ),
     );
   }
@@ -304,7 +321,11 @@ class _EpisodeTile extends ConsumerWidget {
                   onPressed: () async {
                     final solved = await launchChallengeFlow(context);
                     if (solved && context.mounted) {
-                      await _withRepository(ref, (r) => r.retryMany([task.taskId]));
+                      await _withRepository(
+                        context,
+                        ref,
+                        (r) => r.retryMany([task.taskId]),
+                      );
                     }
                   },
                   icon: const Icon(Icons.shield_outlined, size: 16),
@@ -325,13 +346,14 @@ class _EpisodeTile extends ConsumerWidget {
       TaskState.paused => IconButton(
         tooltip: 'Resume',
         icon: const Icon(Icons.play_arrow),
-        onPressed: () => _withRepository(ref, (r) => r.resume(task.taskId)),
+        onPressed: () =>
+            _withRepository(context, ref, (r) => r.resume(task.taskId)),
       ),
       TaskState.failed => IconButton(
         tooltip: 'Retry',
         icon: const Icon(Icons.refresh),
         onPressed: () =>
-            _withRepository(ref, (r) => r.retryMany([task.taskId])),
+            _withRepository(context, ref, (r) => r.retryMany([task.taskId])),
       ),
       TaskState.completed => IconButton(
         tooltip: 'Delete file',
@@ -342,7 +364,8 @@ class _EpisodeTile extends ConsumerWidget {
       _ when task.isResumable => IconButton(
         tooltip: 'Pause',
         icon: const Icon(Icons.pause),
-        onPressed: () => _withRepository(ref, (r) => r.pause(task.taskId)),
+        onPressed: () =>
+            _withRepository(context, ref, (r) => r.pause(task.taskId)),
       ),
       _ => null,
     };
@@ -377,59 +400,48 @@ class _EpisodeTile extends ConsumerWidget {
   }
 
   Future<void> _cancel(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Cancel E${task.episodeNumber}?'),
-        content: const Text(
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Cancel E${task.episodeNumber}?',
+      content:
           'The queued or partial download is removed. Completed files are '
           'not affected.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Cancel download'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Cancel download',
+      destructive: true,
     );
-    if (confirmed == true) {
-      await _withRepository(ref, (r) => r.cancel(task.taskId));
+    if (confirmed && context.mounted) {
+      await _withRepository(context, ref, (r) => r.cancel(task.taskId));
     }
   }
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Delete E${task.episodeNumber}?'),
-        content: const Text('The downloaded file is removed from the device.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete E${task.episodeNumber}?',
+      content: 'The downloaded file is removed from the device.',
+      confirmLabel: 'Delete',
+      destructive: true,
     );
-    if (confirmed == true) {
-      await _withRepository(ref, (r) => r.delete(task.taskId));
+    if (confirmed && context.mounted) {
+      await _withRepository(context, ref, (r) => r.delete(task.taskId));
     }
   }
 
   Future<void> _withRepository(
+    BuildContext context,
     WidgetRef ref,
     Future<void> Function(DownloadRepository r) action,
   ) async {
-    final repository = await ref.read(downloadRepositoryProvider.future);
-    await action(repository);
+    try {
+      final repository = await ref.read(downloadRepositoryProvider.future);
+      await action(repository);
+    } on Object catch (error) {
+      if (context.mounted) {
+        showAppSnackBar(
+          context,
+          'Action failed: ${friendlyErrorMessage(error)}',
+        );
+      }
+    }
   }
 }

@@ -1,4 +1,6 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/download_repository.dart';
@@ -16,6 +18,7 @@ import '../providers/network_providers.dart';
 import '../providers/stream_providers.dart';
 import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/app_feedback.dart';
 import '../widgets/auto_retry_failed.dart';
 import '../widgets/error_view.dart';
 import '../widgets/task_helpers.dart';
@@ -39,6 +42,11 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   /// series only (user report, 2026-12-07: DUB had to be switched in
   /// Settings with no on-screen selector).
   AudioVariant? _chosenAudio;
+
+  /// True while a batch load-all is running (swarm D3-04): the batch bar
+  /// disables itself and shows progress instead of looking dead, and a
+  /// second tap cannot double-enqueue.
+  bool _batchBusy = false;
 
   AnimeDetailState _state() => ref.watch(
     animeDetailControllerProvider((
@@ -71,6 +79,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
   }
 
   void _toggleSelection(AnimeRelease release) {
+    HapticFeedback.lightImpact();
     setState(() {
       _selecting = true;
       if (!_selected.add(release.sessionId)) {
@@ -146,6 +155,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
       final added = await ref
           .read(watchlistControllerProvider.notifier)
           .toggle(widget.anime);
+      HapticFeedback.lightImpact();
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -157,7 +167,9 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
         );
     } on Object catch (error) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Watchlist failed: $error')),
+        SnackBar(
+          content: Text('Watchlist failed: ${friendlyErrorMessage(error)}'),
+        ),
       );
     }
   }
@@ -204,6 +216,14 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
               onPressed: _selected.isEmpty ? null : _queueSelected,
             )
           else ...[
+            // Visible select-mode entry (swarm D3-07): selection was
+            // long-press-only and undiscoverable.
+            IconButton(
+              key: const ValueKey('episode-select-mode'),
+              tooltip: 'Select episodes',
+              icon: const Icon(Icons.checklist),
+              onPressed: () => setState(() => _selecting = true),
+            ),
             IconButton(
               key: const ValueKey('watchlist-toggle'),
               tooltip: saved ? 'Remove from Watchlist' : 'Add to Watchlist',
@@ -245,6 +265,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
         if (!_selecting)
           _BatchActionsBar(
             audio: effectiveAudio,
+            busy: _batchBusy,
             onAll: _startAll,
             onRange: _startRange,
           ),
@@ -273,6 +294,10 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
               itemCount: releases.length + (detail.hasMorePages ? 1 : 0),
               itemBuilder: (context, index) {
                 if (index >= releases.length) {
+                  // Spinner only while a page load is actually running
+                  // (swarm D3-19): idle/error states are signaled by the
+                  // error card above the list, not a perpetual spinner.
+                  if (!state.loadingMore) return const SizedBox.shrink();
                   return const Padding(
                     padding: EdgeInsets.all(16),
                     child: Center(child: CircularProgressIndicator()),
@@ -296,38 +321,56 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     );
   }
 
+  Future<T> _withBatchBusy<T>(Future<T> Function() action) async {
+    if (_batchBusy) throw StateError('batch already running');
+    setState(() => _batchBusy = true);
+    try {
+      return await action();
+    } finally {
+      if (mounted) setState(() => _batchBusy = false);
+    }
+  }
+
   Future<void> _startAll() async {
+    if (_batchBusy) return;
     final state = _readState();
     final available = state.availableAudio.toSet();
-    await _loadAllThenQueue(
-      context,
-      ref,
-      state.detail?.releases ?? const <AnimeRelease>[],
-      available,
-      _effectiveAudio(state, _configuredAudio()),
-    );
+    final audio = _effectiveAudio(state, _configuredAudio());
+    await _withBatchBusy(() async {
+      final all = await _loadAllReleases(
+        state.detail?.releases ?? const <AnimeRelease>[],
+      );
+      if (!mounted) return;
+      await _queueMany(
+        context,
+        ref,
+        oneReleasePerEpisode(all, audio, available),
+      );
+    });
   }
 
   Future<void> _startRange() async {
+    if (_batchBusy) return;
     final state = _readState();
+    // Parity with Download all (swarm D3-05): fetch every page first so
+    // the range defaults/bounds cover the whole series, with the batch
+    // bar showing progress during the load.
+    final all = await _withBatchBusy(
+      () => _loadAllReleases(state.detail?.releases ?? const <AnimeRelease>[]),
+    );
+    if (!mounted) return;
     await _showRangeDialog(
       context,
       ref,
-      state.detail?.releases ?? const <AnimeRelease>[],
+      all,
       state.availableAudio.toSet(),
       _effectiveAudio(state, _configuredAudio()),
     );
   }
 
-  Future<void> _loadAllThenQueue(
-    BuildContext context,
-    WidgetRef ref,
-    List<AnimeRelease> loaded,
-    Set<AudioVariant> available,
-    AudioVariant audio,
-  ) async {
-    // Load every page before queuing so a batch never misses releases that
-    // have not been fetched yet.
+  /// Loads every remaining page so a batch never misses releases that have
+  /// not been fetched yet.
+  Future<List<AnimeRelease>> _loadAllReleases(List<AnimeRelease> loaded) async {
     var all = loaded;
     final controller = ref.read(
       animeDetailControllerProvider((
@@ -355,8 +398,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
       if (newReleases == null || newReleases.length == all.length) break;
       all = newReleases;
     }
-    if (!context.mounted) return;
-    await _queueMany(context, ref, oneReleasePerEpisode(all, audio, available));
+    return all;
   }
 
   Future<void> _queueMany(
@@ -425,70 +467,114 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
         ? const [AudioVariant.sub, AudioVariant.dub]
         : offered;
     var audio = preferredAudio(initialAudio, available);
+    String? rangeError;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setState) => AlertDialog(
-          title: const Text('Download range'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('range-from'),
-                      controller: fromController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'From'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      key: const ValueKey('range-to'),
-                      controller: toController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'To'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  for (final variant in variants)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(variant.label.toUpperCase()),
-                        selected: audio == variant,
-                        onSelected: (_) => setState(() => audio = variant),
+    bool? confirmed;
+    late String fromText;
+    late String toText;
+    try {
+      confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setState) => AlertDialog(
+            title: const Text('Download range'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('range-from'),
+                        controller: fromController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'From'),
                       ),
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('range-to'),
+                        controller: toController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'To'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    for (final variant in variants)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(variant.label.toUpperCase()),
+                          selected: audio == variant,
+                          onSelected: (_) => setState(() => audio = variant),
+                        ),
+                      ),
+                  ],
+                ),
+                if (rangeError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    rangeError!,
+                    key: const ValueKey('range-error'),
+                    style: Theme.of(dialogContext).textTheme.bodySmall
+                        ?.copyWith(
+                          color: Theme.of(dialogContext).colorScheme.error,
+                        ),
+                  ),
                 ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                key: const ValueKey('range-confirm'),
+                onPressed: () {
+                  // Inline validation (swarm D3-05): typos and out-of-loaded
+                  // -range values say so instead of failing silently.
+                  final from = int.tryParse(fromController.text.trim());
+                  final to = int.tryParse(toController.text.trim());
+                  if (from == null || to == null) {
+                    setState(
+                      () =>
+                          rangeError = 'Enter episode numbers for From and To.',
+                    );
+                    return;
+                  }
+                  final low = from <= to ? from : to;
+                  final high = from <= to ? to : from;
+                  if (low < numbers.first || high > numbers.last) {
+                    setState(
+                      () => rangeError =
+                          'Loaded episodes are ${numbers.first}–${numbers.last}.',
+                    );
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(true);
+                },
+                child: const Text('Queue'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              key: const ValueKey('range-confirm'),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Queue'),
-            ),
-          ],
         ),
-      ),
-    );
+      );
+    } finally {
+      fromText = fromController.text;
+      toText = toController.text;
+      fromController.dispose();
+      toController.dispose();
+    }
     if (confirmed != true) return;
 
-    final from = int.tryParse(fromController.text.trim());
-    final to = int.tryParse(toController.text.trim());
+    final from = int.tryParse(fromText.trim());
+    final to = int.tryParse(toText.trim());
     if (from == null || to == null) return;
     final low = from <= to ? from : to;
     final high = from <= to ? to : from;
@@ -503,11 +589,16 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
 class _BatchActionsBar extends StatelessWidget {
   const _BatchActionsBar({
     required this.audio,
+    required this.busy,
     required this.onAll,
     required this.onRange,
   });
 
   final AudioVariant audio;
+
+  /// A batch load-all is in flight (swarm D3-04): buttons disable and the
+  /// primary button shows progress instead of appearing dead.
+  final bool busy;
   final VoidCallback onAll;
   final VoidCallback onRange;
 
@@ -521,16 +612,26 @@ class _BatchActionsBar extends StatelessWidget {
             flex: 2,
             child: FilledButton.icon(
               key: const ValueKey('batch-download-all-button'),
-              onPressed: onAll,
-              icon: const Icon(Icons.download),
-              label: Text('Download all (${audio.label.toUpperCase()})'),
+              onPressed: busy ? null : onAll,
+              icon: busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download),
+              label: Text(
+                busy
+                    ? 'Loading episodes…'
+                    : 'Download all (${audio.label.toUpperCase()})',
+              ),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
             child: OutlinedButton.icon(
               key: const ValueKey('batch-download-range-button'),
-              onPressed: onRange,
+              onPressed: busy ? null : onRange,
               icon: const Icon(Icons.format_list_numbered),
               label: const Text('Range'),
             ),
@@ -647,13 +748,14 @@ class _OrderBar extends StatelessWidget {
       child: Row(
         children: [
           Text(
-            '$episodeCount releases',
+            '$episodeCount episodes',
             style: Theme.of(context).textTheme.labelMedium,
           ),
           const Spacer(),
           IconButton(
             key: const ValueKey('episode-order-toggle'),
-            tooltip: ascending ? 'Oldest first' : 'Newest first',
+            // Tooltip names the RESULTING order (swarm D3-17).
+            tooltip: ascending ? 'Show newest first' : 'Show oldest first',
             icon: Icon(ascending ? Icons.arrow_upward : Icons.arrow_downward),
             onPressed: onToggle,
           ),
@@ -689,8 +791,8 @@ class _ReleaseTile extends ConsumerWidget {
     // own tasks changes, not on every emission of the full task list.
     final episodeTasks = <DownloadTask>[];
     for (final audio in AudioVariant.values) {
-      final key = episodeDownloadKey(
-        anime.sessionId,
+      final key = episodeLibraryKey(
+        anime.title,
         release.number,
         audio,
         edition: release.edition,
@@ -748,13 +850,15 @@ class _ReleaseTile extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(subtitle),
+      subtitle: subtitle.isEmpty ? null : Text(subtitle),
       trailing: _DownloadAction(
         anime: anime,
         release: release,
         task: task,
         preferredAudio: preferredAudio,
         seriesAvailable: seriesAvailable,
+        onCompletedTap: () =>
+            _showEpisodeActions(context, ref, playablePath, task),
       ),
     );
   }
@@ -865,26 +969,21 @@ class _ReleaseTile extends ConsumerWidget {
     final messenger = ScaffoldMessenger.of(context);
     final config = ref.read(configControllerProvider).valueOrNull;
     final quality = qualityFromLabel(config?.quality.label);
+    // Cancellable resolve (swarm D3-01): the old dialog trapped the user
+    // (barrierDismissible:false + PopScope canPop:false) until the resolve
+    // timed out on its own. Cancel now aborts the resolve token.
+    final cancelToken = CancelToken();
+    var dialogOpen = true;
     showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          content: Row(
-            children: [
-              const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Text('Resolving E${release.number} stream\u2026'),
-              ),
-            ],
-          ),
-        ),
+      barrierDismissible: true,
+      builder: (dialogContext) => BusyDialog(
+        message: 'Resolving E${release.number} stream\u2026',
+        onCancel: () {
+          dialogOpen = false;
+          cancelToken.cancel();
+          Navigator.of(dialogContext).pop();
+        },
       ),
     );
     try {
@@ -893,13 +992,19 @@ class _ReleaseTile extends ConsumerWidget {
           .resolveStream(
             release.copyWith(audio: preferredAudio),
             quality: quality,
+            cancel: cancelToken,
           );
+      if (cancelToken.isCancelled) return;
       final session = ref.read(streamSessionProvider);
       final local = await session.start(
         release.copyWith(audio: stream.audio),
         quality,
         resolved: stream,
       );
+      if (cancelToken.isCancelled) {
+        await session.stop();
+        return;
+      }
       if (!context.mounted) return;
       final result = await ref
           .read(externalPlayerProvider)
@@ -915,13 +1020,17 @@ class _ReleaseTile extends ConsumerWidget {
         }
       }
     } on AppException catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Stream failed: ${error.message}')),
-      );
+      if (!cancelToken.isCancelled) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('Stream failed: ${error.message}')),
+        );
+      }
     } catch (_) {
-      messenger.showSnackBar(const SnackBar(content: Text('Stream failed')));
+      if (!cancelToken.isCancelled) {
+        messenger.showSnackBar(const SnackBar(content: Text('Stream failed')));
+      }
     } finally {
-      if (context.mounted) {
+      if (dialogOpen && context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
       }
     }
@@ -1031,6 +1140,7 @@ class _DownloadAction extends ConsumerWidget {
     required this.task,
     required this.preferredAudio,
     required this.seriesAvailable,
+    required this.onCompletedTap,
   });
 
   final Anime anime;
@@ -1038,6 +1148,7 @@ class _DownloadAction extends ConsumerWidget {
   final DownloadTask? task;
   final AudioVariant preferredAudio;
   final Set<AudioVariant> seriesAvailable;
+  final VoidCallback onCompletedTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1045,10 +1156,12 @@ class _DownloadAction extends ConsumerWidget {
     final current = task;
 
     if (current != null && current.state == TaskState.completed) {
+      // Tappable (swarm D3-21): opens the same episode action sheet as the
+      // row tap instead of a dead disabled button that sounds actionable.
       return IconButton(
-        tooltip: 'Downloaded',
+        tooltip: 'Downloaded — tap for options',
         icon: Icon(Icons.check_circle, color: theme.colorScheme.primary),
-        onPressed: null,
+        onPressed: onCompletedTap,
       );
     }
 

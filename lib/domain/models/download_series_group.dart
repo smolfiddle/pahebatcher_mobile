@@ -16,19 +16,25 @@ class DownloadSeriesGroup {
   final String? posterUrl;
   final List<DownloadTask> tasks;
 
-  String get animeSessionId => tasks.first.animeSessionId;
+  /// The most recently updated task (swarm C1-24): every representative
+  /// field derives from this one task so a group spanning rotated sessions
+  /// never pairs the newest title with a stale session ID.
+  DownloadTask get _representative =>
+      tasks.reduce((a, b) => a.updatedAt.isAfter(b.updatedAt) ? a : b);
 
-  /// Reconstructs an [Anime] from the first task in this group so the series
-  /// detail page can navigate to [AnimeDetailScreen].
+  String get animeSessionId => _representative.animeSessionId;
+
+  /// Reconstructs an [Anime] from the representative (newest) task in this
+  /// group so the series detail page can navigate to [AnimeDetailScreen].
   Anime get anime {
-    final first = tasks.first;
+    final representative = _representative;
     return Anime(
-      sessionId: first.animeSessionId,
-      title: first.animeTitle,
+      sessionId: representative.animeSessionId,
+      title: representative.animeTitle,
       pageUrl: Uri.parse(
         kTargetUrl,
-      ).replace(path: '/anime/${first.animeSessionId}'),
-      posterUrl: posterUrl ?? first.posterUrl,
+      ).replace(path: '/anime/${representative.animeSessionId}'),
+      posterUrl: posterUrl ?? representative.posterUrl,
     );
   }
 

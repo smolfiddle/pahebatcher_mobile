@@ -20,19 +20,16 @@ void main() {
 
   test('fromJson falls back and reports substitutions', () {
     final substitutions = <String>[];
-    final config = AppConfig.fromJson(
-      {
-        'quality': '4k',
-        'audio': 'nope',
-        'maxParallel': 99,
-        'hlsWorkers': 'many',
-        'resolveAhead': -1,
-        'keepTemp': 'yes',
-        'cacheTtlMinutes': 0,
-        'onboardingSeen': 1,
-      },
-      onSubstitute: substitutions.add,
-    );
+    final config = AppConfig.fromJson({
+      'quality': '4k',
+      'audio': 'nope',
+      'maxParallel': 99,
+      'hlsWorkers': 'many',
+      'resolveAhead': -1,
+      'keepTemp': 'yes',
+      'cacheTtlMinutes': 0,
+      'onboardingSeen': 1,
+    }, onSubstitute: substitutions.add);
 
     expect(config.quality, VideoQuality.p1080);
     expect(config.audio, AudioVariant.sub);
@@ -59,8 +56,6 @@ void main() {
       maxParallel: 4,
       keepTemp: true,
       onboardingSeen: true,
-      manualCookie: 'cookie-value',
-      manualUserAgent: 'agent',
     );
 
     final decoded = AppConfig.fromJson(
@@ -72,17 +67,21 @@ void main() {
     expect(decoded.maxParallel, 4);
     expect(decoded.keepTemp, isTrue);
     expect(decoded.onboardingSeen, isTrue);
-    expect(decoded.manualCookie, 'cookie-value');
-    expect(decoded.manualUserAgent, 'agent');
     expect(decoded.schemaVersion, AppConfig.currentSchemaVersion);
   });
 
-  test('empty manual clearance strings become null', () {
+  test('legacy manual clearance keys are ignored, never re-serialized', () {
+    // Swarm A4-07: plaintext secret fields were removed from AppConfig;
+    // legacy config files carrying them must still load, and the next
+    // encode must not write them back.
     final config = AppConfig.fromJson({
-      'manualCookie': '',
-      'manualUserAgent': '   ',
+      'manualCookie': 'cookie-value',
+      'manualUserAgent': 'agent',
+      'onboardingSeen': true,
     });
-    expect(config.manualCookie, isNull);
-    expect(config.manualUserAgent, isNull);
+    expect(config.onboardingSeen, isTrue);
+    final encoded = config.encode();
+    expect(encoded, isNot(contains('manualCookie')));
+    expect(encoded, isNot(contains('cookie-value')));
   });
 }

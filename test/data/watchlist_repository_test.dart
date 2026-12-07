@@ -70,6 +70,35 @@ void main() {
     expect(logs, isNotEmpty);
   });
 
+  test(
+    'corrupt file is quarantined to .corrupt before any overwrite',
+    () async {
+      final file = await repository.watchlistFile();
+      await file.writeAsString('{not json');
+      expect(await repository.load(), isEmpty);
+      final backup = File('${file.path}.corrupt');
+      expect(await backup.exists(), isTrue);
+      expect(await backup.readAsString(), '{not json');
+    },
+  );
+
+  test('title fallback matching is legacy-only (A4-05)', () {
+    final other = Anime(
+      sessionId: 'anime-2',
+      title: 'Naruto',
+      pageUrl: Uri.parse('https://animepahe.pw/anime/anime-2'),
+    );
+    final modern = WatchlistEntry(anime: _anime, addedAt: DateTime(2026));
+    final legacy = WatchlistEntry(
+      anime: _anime,
+      addedAt: DateTime(2026),
+      titleMatchFallback: true,
+    );
+    expect(modern.matches(other), isFalse);
+    expect(legacy.matches(other), isTrue);
+    expect(modern.matches(_anime), isTrue);
+  });
+
   test('v2 envelope roundtrips check settings and history', () async {
     final entry = WatchlistEntry(
       anime: _anime,

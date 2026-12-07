@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pahebatcher/data/scraping/animepahe_parser.dart';
+import 'package:pahebatcher/domain/errors.dart';
 import 'package:pahebatcher/domain/models/anime.dart';
 import 'package:pahebatcher/domain/models/audio_variant.dart';
 
@@ -120,6 +121,21 @@ void main() {
       };
       final results = parser.parseSearch(json, base: base);
       expect(results.map((anime) => anime.title), ['Fine']);
+    });
+
+    test('throws when every listed item fails to parse (drift tripwire)', () {
+      // Swarm C2-11: a shape change must surface as a parse error, not a
+      // silent "no results".
+      final json = {
+        'data': [
+          {'title': 'No session'},
+          {'session': 'abc'}, // no title
+        ],
+      };
+      expect(
+        () => parser.parseSearch(json, base: base),
+        throwsA(isA<ParseException>()),
+      );
     });
 
     test('returns empty list when data is missing', () {

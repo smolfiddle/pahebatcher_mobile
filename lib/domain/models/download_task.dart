@@ -1,3 +1,4 @@
+import '../title_key.dart';
 import 'audio_variant.dart';
 
 /// Lifecycle of a download task (spec 5.2).
@@ -25,10 +26,12 @@ class SegmentRecord {
   static SegmentRecord? tryParse(Map<String, dynamic> json) {
     final rawIndex = json['index'];
     if (rawIndex is! int) return null;
+    final rawBytes = json['bytes'];
+    final rawSha = json['sha256'];
     return SegmentRecord(
       index: rawIndex,
-      bytes: (json['bytes'] as num?)?.toInt() ?? 0,
-      sha256: json['sha256'] as String? ?? '',
+      bytes: rawBytes is num ? rawBytes.toInt() : 0,
+      sha256: rawSha is String ? rawSha : '',
       state: SegmentState.values.firstWhere(
         (value) => value.name == json['state'],
         orElse: () => SegmentState.pending,
@@ -80,6 +83,7 @@ class DownloadTask {
     this.lastError,
     this.queueSequence,
     this.playlistHash,
+    this.retryAfter,
     this.runGeneration = 0,
     this.autoRetries = 0,
     this.borrowedOutput = false,
@@ -100,43 +104,62 @@ class DownloadTask {
     final updatedAt = rawUpdatedAt is String
         ? DateTime.tryParse(rawUpdatedAt)
         : null;
+    // Every field is type-checked (swarm C1-05): a wrong-typed value in one
+    // row must degrade to a safe default, never throw out of tryParse and
+    // take the whole registry with it.
+    String stringField(String key, [String fallback = '']) {
+      final value = json[key];
+      return value is String ? value : fallback;
+    }
+
+    int intField(String key, [int fallback = 0]) {
+      final value = json[key];
+      return value is num ? value.toInt() : fallback;
+    }
+
+    final rawPlayUrl = json['playUrl'];
     return DownloadTask(
       taskId: taskId,
-      animeSessionId: json['animeSessionId'] as String? ?? '',
-      animeTitle: json['animeTitle'] as String? ?? '',
+      animeSessionId: stringField('animeSessionId'),
+      animeTitle: stringField('animeTitle'),
       posterUrl: json['posterUrl'] is String
           ? json['posterUrl'] as String
           : null,
-      episodeNumber: (json['episodeNumber'] as num?)?.toInt() ?? 0,
-      episodeSessionId: json['episodeSessionId'] as String? ?? '',
+      episodeNumber: intField('episodeNumber'),
+      episodeSessionId: stringField('episodeSessionId'),
       edition: json['edition'] is String ? json['edition'] as String : null,
       playUrl:
-          Uri.tryParse(json['playUrl'] as String? ?? '') ??
+          Uri.tryParse(rawPlayUrl is String ? rawPlayUrl : '') ??
           Uri.parse('https://animepahe.pw/'),
       audio: AudioVariant.values.firstWhere(
         (value) => value.name == json['audio'],
         orElse: () => AudioVariant.sub,
       ),
-      qualityLabel: json['qualityLabel'] as String? ?? '1080p',
+      qualityLabel: stringField('qualityLabel', '1080p'),
       state: TaskState.values.firstWhere(
         (value) => value.name == json['state'],
         orElse: () => TaskState.queued,
       ),
-      totalSegments: (json['totalSegments'] as num?)?.toInt() ?? 0,
-      completedSegments: (json['completedSegments'] as num?)?.toInt() ?? 0,
-      failedSegments: (json['failedSegments'] as num?)?.toInt() ?? 0,
+      totalSegments: intField('totalSegments'),
+      completedSegments: intField('completedSegments'),
+      failedSegments: intField('failedSegments'),
       outputPath: json['outputPath'] is String
           ? Uri.tryParse(json['outputPath'] as String)
           : null,
       lastError: json['lastError'] is String
           ? json['lastError'] as String
           : null,
-      queueSequence: (json['queueSequence'] as num?)?.toInt(),
+      queueSequence: json['queueSequence'] is num
+          ? (json['queueSequence'] as num).toInt()
+          : null,
       playlistHash: json['playlistHash'] is String
           ? json['playlistHash'] as String
           : null,
-      runGeneration: (json['runGeneration'] as num?)?.toInt() ?? 0,
-      autoRetries: (json['autoRetries'] as num?)?.toInt() ?? 0,
+      retryAfter: json['retryAfter'] is String
+          ? DateTime.tryParse(json['retryAfter'] as String)
+          : null,
+      runGeneration: intField('runGeneration'),
+      autoRetries: intField('autoRetries'),
       // A task that adopted an existing published file must never delete it:
       // the file belongs to another task (2026-12-01 owner-safety fix).
       borrowedOutput: json['borrowedOutput'] == true,
@@ -173,6 +196,11 @@ class DownloadTask {
   /// (INV-S10). Null until the first plan is resolved.
   final String? playlistHash;
 
+  /// When a failed task's automatic retry becomes due (C1-08). Persisted so
+  /// a process kill or queue pause during backoff no longer loses the
+  /// pending retry; restore/resume re-evaluates it.
+  final DateTime? retryAfter;
+
   /// Generation of the last admitted run. Diagnostics only.
   final int runGeneration;
 
@@ -205,6 +233,22 @@ class DownloadTask {
       '$animeSessionId:$episodeNumber:${audio.name}'
       '${(edition == null || edition.isEmpty) ? '' : ':$edition'}';
 
+  /// Library identity (spec 6.5 amendment 2026-11-11): sanitized title +
+  /// episode + audio + edition, independent of the rotating session ID.
+  /// Single source shared by the repository dedupe and the presentation
+  /// badge index (swarm C1-16 — the index previously keyed by session ID,
+  /// losing the completed badge after session rotation).
+  static String buildLibraryKey(
+    String title,
+    int episodeNumber,
+    AudioVariant audio, {
+    String? edition,
+  }) {
+    final titleKey = sanitizeForPath(title).toLowerCase();
+    final editionKey = (edition == null || edition.isEmpty) ? '' : ':$edition';
+    return '$titleKey:$episodeNumber:${audio.name}$editionKey';
+  }
+
   double get progress {
     if (totalSegments <= 0) return 0;
     return completedSegments / totalSegments;
@@ -235,10 +279,13 @@ class DownloadTask {
     int? completedSegments,
     int? failedSegments,
     Uri? outputPath,
+    bool clearOutputPath = false,
     String? lastError,
     bool clearError = false,
     int? queueSequence,
     String? playlistHash,
+    DateTime? retryAfter,
+    bool clearRetryAfter = false,
     int? runGeneration,
     int? autoRetries,
     bool resetAutoRetries = false,
@@ -268,10 +315,11 @@ class DownloadTask {
       totalSegments: totalSegments ?? this.totalSegments,
       completedSegments: completedSegments ?? this.completedSegments,
       failedSegments: failedSegments ?? this.failedSegments,
-      outputPath: outputPath ?? this.outputPath,
+      outputPath: clearOutputPath ? null : (outputPath ?? this.outputPath),
       lastError: clearError ? null : (lastError ?? this.lastError),
       queueSequence: queueSequence ?? this.queueSequence,
       playlistHash: playlistHash ?? this.playlistHash,
+      retryAfter: clearRetryAfter ? null : (retryAfter ?? this.retryAfter),
       runGeneration: runGeneration ?? this.runGeneration,
       autoRetries: autoRetries ?? (resetAutoRetries ? 0 : this.autoRetries),
       borrowedOutput: borrowedOutput ?? this.borrowedOutput,
@@ -299,6 +347,7 @@ class DownloadTask {
     'lastError': lastError,
     'queueSequence': queueSequence,
     'playlistHash': playlistHash,
+    'retryAfter': retryAfter?.toIso8601String(),
     'runGeneration': runGeneration,
     'autoRetries': autoRetries,
     'borrowedOutput': borrowedOutput,

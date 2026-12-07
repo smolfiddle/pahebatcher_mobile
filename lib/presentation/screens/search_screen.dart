@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/errors.dart';
 import '../../domain/models/anime.dart';
 import '../providers/search_providers.dart';
 import '../providers/watchlist_providers.dart';
@@ -257,25 +258,35 @@ class _AnimeCard extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(12),
                   child: AnimePoster(url: anime.posterUrl, title: anime.title),
                 ),
-                if (saved)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface.withValues(alpha: 0.9),
-                        borderRadius: BorderRadius.circular(20),
+                // Visible bookmark affordance (swarm D3-07): watchlist-add
+                // was long-press-only, which most users never discover.
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface.withValues(alpha: 0.9),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: IconButton(
+                      key: ValueKey('watchlist-button-${anime.sessionId}'),
+                      tooltip: saved
+                          ? 'Remove from Watchlist'
+                          : 'Add to Watchlist',
+                      icon: Icon(
+                        saved ? Icons.bookmark : Icons.bookmark_border,
+                        size: 18,
+                        color: theme.colorScheme.primary,
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.bookmark,
-                          size: 18,
-                          color: theme.colorScheme.primary,
-                        ),
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
                       ),
+                      padding: const EdgeInsets.all(6),
+                      onPressed: () => _toggleWatchlist(context, ref),
                     ),
                   ),
+                ),
               ],
             ),
           ),
@@ -317,7 +328,13 @@ class _AnimeCard extends ConsumerWidget {
         );
     } on Object catch (error) {
       messenger.showSnackBar(
-        SnackBar(content: Text('Watchlist failed: $error')),
+        SnackBar(
+          content: Text(
+            error is AppException
+                ? 'Watchlist failed: ${error.message}'
+                : 'Watchlist failed. Please try again.',
+          ),
+        ),
       );
     }
   }

@@ -47,6 +47,14 @@ final hlsProxyProvider = Provider<HlsProxyServer>((ref) {
         }
         return data is Uint8List ? data : Uint8List.fromList(data);
       } on AppException catch (error) {
+        // Status-less expiry signals must still trigger proxy recovery
+        // (swarm C2-07): a 200-with-empty-body token death and a media
+        // challenge both mean "re-resolve", not a terminal 502.
+        if (error is ChallengeRequiredException ||
+            (error is NetworkException &&
+                error.message.startsWith('Empty payload'))) {
+          throw HlsFetchException(403, message: error.message);
+        }
         // pahe_http_client converts a real CDN 403 into NetworkException
         // ('HTTP 403 for ...'), not a DioException. Recover the status so the
         // proxy can re-resolve; the media bridge throws before any body is

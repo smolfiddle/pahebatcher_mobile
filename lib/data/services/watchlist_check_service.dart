@@ -7,6 +7,7 @@ import '../../domain/models/download_task.dart';
 import '../../domain/models/watchlist_entry.dart';
 import '../../domain/title_key.dart';
 import '../../domain/watchlist_check_planner.dart';
+import '../../domain/watchlist_relink.dart';
 import '../repositories/download_repository.dart';
 
 /// Outcome summary of one check run (port spec §6 step 9).
@@ -17,6 +18,7 @@ class WatchlistCheckSummary {
     this.deletedSkipped = 0,
     this.failed = 0,
     this.paused = false,
+    this.firstError,
   });
 
   final int newQueued;
@@ -25,6 +27,10 @@ class WatchlistCheckSummary {
   final int failed;
   final bool paused;
 
+  /// First failure cause, so the UI can surface WHY a check failed instead
+  /// of a bare count (swarm A4-13, spec NFR-2.2).
+  final String? firstError;
+
   WatchlistCheckSummary operator +(WatchlistCheckSummary other) =>
       WatchlistCheckSummary(
         newQueued: newQueued + other.newQueued,
@@ -32,6 +38,7 @@ class WatchlistCheckSummary {
         deletedSkipped: deletedSkipped + other.deletedSkipped,
         failed: failed + other.failed,
         paused: paused || other.paused,
+        firstError: firstError ?? other.firstError,
       );
 }
 
@@ -54,6 +61,14 @@ typedef CheckLoadWatchlist = Future<List<WatchlistEntry>> Function();
 typedef CheckSaveWatchlist =
     Future<void> Function(List<WatchlistEntry> entries);
 
+/// Serialized load→transform→save transaction (swarm A4-01). When wired
+/// (production), this is `WatchlistRepository.update`, so check-service
+/// mutations serialize against controller toggles on the same chain.
+typedef CheckMutateWatchlist =
+    Future<void> Function(
+      List<WatchlistEntry> Function(List<WatchlistEntry> current) transform,
+    );
+
 /// Foreground-only watchlist check (port spec D5). One failure must not abort
 /// the run; queue pause is never released; history is written on completion.
 class WatchlistCheckService {
@@ -66,6 +81,7 @@ class WatchlistCheckService {
     required this.watchTask,
     required this.loadWatchlist,
     required this.saveWatchlist,
+    this.mutateWatchlist,
     this.configuredAudio,
     DateTime Function()? clock,
     this.staleThreshold = const Duration(hours: 6),
@@ -79,6 +95,25 @@ class WatchlistCheckService {
   final CheckWatchTask watchTask;
   final CheckLoadWatchlist loadWatchlist;
   final CheckSaveWatchlist saveWatchlist;
+  final CheckMutateWatchlist? mutateWatchlist;
+
+  /// Fallback mutation chain for direct/test construction without a wired
+  /// [mutateWatchlist]: serializes this service's own load→save pairs.
+  Future<void> _mutationChain = Future<void>.value();
+
+  /// One serialized watchlist mutation (swarm A4-01).
+  Future<void> _mutate(
+    List<WatchlistEntry> Function(List<WatchlistEntry> current) transform,
+  ) {
+    final mutate = mutateWatchlist;
+    if (mutate != null) return mutate(transform);
+    final run = _mutationChain.then((_) async {
+      final current = await loadWatchlist();
+      await saveWatchlist(transform(current));
+    });
+    _mutationChain = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
 
   /// Live AppConfig audio, inherited in V1 per spec 6.8 amendment
   /// (2026-12-01). Null in tests/direct use: the persisted per-entry
@@ -114,13 +149,16 @@ class WatchlistCheckService {
           // lastCheckedAt is updated only on success. A failure (e.g. a
           // Cloudflare challenge) must leave it unchanged (port §7).
           await _touch(entry);
-        } catch (_) {
+        } catch (error) {
           summary = WatchlistCheckSummary(
             newQueued: summary.newQueued,
             alreadyPresent: summary.alreadyPresent,
             deletedSkipped: summary.deletedSkipped,
             failed: summary.failed + 1,
             paused: summary.paused,
+            firstError:
+                summary.firstError ??
+                (error is AppException ? error.message : error.toString()),
           );
         }
       }
@@ -140,8 +178,15 @@ class WatchlistCheckService {
       // D12: one auto-relink attempt, then rescan or mark needs-attention.
       if (!await _autoRelink(entry)) rethrow;
       final current = await loadWatchlist();
+      // The relinked entry now carries the NEW session ID, so session
+      // matching against the old entry fails by design (A4-05); find it by
+      // the title key _autoRelink just matched on.
       final linked = current
-          .where((candidate) => candidate.matches(entry.anime))
+          .where(
+            (candidate) =>
+                candidate.matches(entry.anime) ||
+                normalizeTitleKey(candidate.anime.title) == entry.titleKey,
+          )
           .cast<WatchlistEntry?>()
           .firstOrNull;
       if (linked == null) rethrow;
@@ -149,6 +194,11 @@ class WatchlistCheckService {
       releases.clear();
       await _fetchAll(target, entry, releases);
     }
+
+    // Reconcile persisted pending-history intent from earlier checks
+    // (swarm A4-15) before planning, and fold any newly recorded episodes
+    // into this plan's downloaded set.
+    final reconciled = await _reconcilePending(entry);
 
     // One release per episode at the inherited audio when the episode
     // offers it; otherwise the lowest-index release (previous behavior).
@@ -175,7 +225,7 @@ class WatchlistCheckService {
     }
     final plan = planWatchlistCheck(
       releases: ordered,
-      downloadedNumbers: entry.downloadedEpisodeNumbers,
+      downloadedNumbers: {...entry.downloadedEpisodeNumbers, ...reconciled},
       existingNumbers: existing,
     );
 
@@ -186,22 +236,39 @@ class WatchlistCheckService {
       await _addHistory(entry, plan.alreadyDownloaded);
     }
 
+    var queuedCount = 0;
+    var presentCount = 0;
     if (plan.download.isNotEmpty) {
       final outcomes = await enqueueMany(target, plan.download);
+      final pendingNumbers = <int>{};
       for (final outcome in outcomes) {
+        // Count by ACTUAL enqueue outcome (swarm A4-13), not by plan size:
+        // already-present/reactivated outcomes must not inflate newQueued.
+        if (outcome.status == EnqueueStatus.alreadyPresent) {
+          presentCount++;
+        } else {
+          queuedCount++;
+        }
         // Listen for every new task, paused or queued. Only the default
         // (unpaused) path used to be missed, which broke sticky deletion skip.
         if (outcome.status == EnqueueStatus.queued ||
             outcome.status == EnqueueStatus.reactivated ||
             outcome.task.state == TaskState.paused) {
+          pendingNumbers.add(outcome.task.episodeNumber);
           // Fire-and-forget: a check must not block on a multi-hour download.
           unawaited(_recordOnCompletion(entry, outcome.task.taskId));
         }
       }
+      // Persist the sticky-history intent BEFORE relying on the in-memory
+      // completion listener (swarm A4-15): if the process dies, the next
+      // check reconciles pending episodes against completed tasks.
+      if (pendingNumbers.isNotEmpty) {
+        await _addPending(entry, pendingNumbers);
+      }
     }
     return WatchlistCheckSummary(
-      newQueued: plan.download.length,
-      alreadyPresent: plan.alreadyDownloaded.length,
+      newQueued: queuedCount,
+      alreadyPresent: plan.alreadyDownloaded.length + presentCount,
       deletedSkipped: plan.skippedDeleted.length,
       paused: queuePaused(),
     );
@@ -226,39 +293,38 @@ class WatchlistCheckService {
     }
   }
 
-  /// One auto-relink attempt by normalized title (port D12). Mirrors the
-  /// manual relink path without depending on the Riverpod controller.
+  /// One auto-relink attempt by normalized title (port D12). Uses the same
+  /// shared lookup as the manual relink path (swarm A4-03).
   Future<bool> _autoRelink(WatchlistEntry entry) async {
-    final title = entry.anime.title.trim();
-    if (title.isEmpty || title == entry.anime.sessionId) return false;
-    final results = await search(title);
-    final normalized = normalizeTitleKey(title);
-    final candidates = results
-        .where(
-          (result) =>
-              result.sessionId != entry.anime.sessionId &&
-              normalizeTitleKey(result.title) == normalized,
-        )
-        .toList();
-    if (candidates.length != 1) return false;
-    final current = await loadWatchlist();
-    final updated = current.map((candidate) {
-      if (!candidate.matches(entry.anime)) return candidate;
-      return candidate.copyWith(anime: candidates.first);
-    }).toList();
-    await saveWatchlist(updated);
+    final results = await search(entry.anime.title.trim());
+    final (candidate, status) = lookupRelinkCandidate(results, entry.anime);
+    if (status != RelinkLookup.found || candidate == null) return false;
+    await _mutate(
+      (current) => current
+          .map(
+            (candidateEntry) => candidateEntry.matches(entry.anime)
+                ? candidateEntry.copyWith(
+                    anime: candidate,
+                    titleMatchFallback: false,
+                  )
+                : candidateEntry,
+          )
+          .toList(),
+    );
     return true;
   }
 
   static bool _isDeadEntry(Object error) {
-    if (error is AppException) {
-      final text = error.message.toLowerCase();
-      return text.contains('404') ||
-          text.contains('not found') ||
-          text.contains('dead') ||
-          text.contains('removed');
-    }
-    return false;
+    // A clearance challenge is never a dead entry. Everything else is
+    // matched on its rendered message (swarm A4-03): the previous
+    // AppException-only check meant generic transport errors whose text
+    // says 404 never relinked.
+    if (error is ChallengeRequiredException) return false;
+    final text = error.toString().toLowerCase();
+    return text.contains('404') ||
+        text.contains('not found') ||
+        text.contains('dead') ||
+        text.contains('removed');
   }
 
   /// Adds an episode number to history when its task completes (D11).
@@ -281,35 +347,118 @@ class WatchlistCheckService {
   }
 
   Future<void> _addHistory(WatchlistEntry entry, Iterable<int> numbers) async {
+    final added = numbers.toSet();
+    await _mutate(
+      (current) => current
+          .map(
+            (candidate) => candidate.matches(entry.anime)
+                ? candidate.copyWith(
+                    downloadedEpisodeNumbers: {
+                      ...candidate.downloadedEpisodeNumbers,
+                      ...added,
+                    },
+                    pendingEpisodeNumbers: candidate.pendingEpisodeNumbers
+                        .difference(added),
+                  )
+                : candidate,
+          )
+          .toList(),
+    );
+  }
+
+  Future<void> _addPending(WatchlistEntry entry, Iterable<int> numbers) async {
+    final added = numbers.toSet();
+    await _mutate(
+      (current) => current
+          .map(
+            (candidate) => candidate.matches(entry.anime)
+                ? candidate.copyWith(
+                    pendingEpisodeNumbers: {
+                      ...candidate.pendingEpisodeNumbers,
+                      ...added,
+                    },
+                  )
+                : candidate,
+          )
+          .toList(),
+    );
+  }
+
+  /// Reconciles persisted pending-history intent (swarm A4-15): episodes
+  /// still backed by a live task stay pending; episodes with a completed
+  /// task move to history; episodes whose tasks vanished or terminally
+  /// failed drop back to queueable. Returns newly recorded episodes.
+  Future<Set<int>> _reconcilePending(WatchlistEntry entry) async {
     final current = await loadWatchlist();
-    final updated = current.map((candidate) {
-      if (!candidate.matches(entry.anime)) return candidate;
-      return candidate.copyWith(
-        downloadedEpisodeNumbers: {
-          ...candidate.downloadedEpisodeNumbers,
-          ...numbers,
-        },
-      );
-    }).toList();
-    await saveWatchlist(updated);
+    WatchlistEntry? stored;
+    for (final candidate in current) {
+      if (candidate.matches(entry.anime) ||
+          normalizeTitleKey(candidate.anime.title) == entry.titleKey) {
+        stored = candidate;
+        break;
+      }
+    }
+    final pending = stored?.pendingEpisodeNumbers ?? const <int>{};
+    if (pending.isEmpty) return const <int>{};
+
+    final recorded = <int>{};
+    final stillPending = <int>{};
+    for (final episode in pending) {
+      final episodeTasks = tasks()
+          .where(
+            (task) =>
+                task.episodeNumber == episode &&
+                normalizeTitleKey(task.animeTitle) == entry.titleKey,
+          )
+          .toList();
+      if (episodeTasks.any((task) => task.state == TaskState.completed)) {
+        recorded.add(episode);
+      } else if (episodeTasks.any((task) => !task.isTerminal)) {
+        stillPending.add(episode);
+      }
+    }
+    await _mutate(
+      (current) => current
+          .map(
+            (candidate) =>
+                (candidate.matches(entry.anime) ||
+                    normalizeTitleKey(candidate.anime.title) == entry.titleKey)
+                ? candidate.copyWith(
+                    downloadedEpisodeNumbers: {
+                      ...candidate.downloadedEpisodeNumbers,
+                      ...recorded,
+                    },
+                    pendingEpisodeNumbers: stillPending,
+                  )
+                : candidate,
+          )
+          .toList(),
+    );
+    return recorded;
   }
 
   Future<void> _touch(WatchlistEntry entry) async {
-    final current = await loadWatchlist();
-    final updated = current.map((candidate) {
-      if (!candidate.matches(entry.anime)) return candidate;
-      return candidate.copyWith(lastCheckedAt: _clock());
-    }).toList();
-    await saveWatchlist(updated);
+    await _mutate(
+      (current) => current
+          .map(
+            (candidate) => candidate.matches(entry.anime)
+                ? candidate.copyWith(lastCheckedAt: _clock())
+                : candidate,
+          )
+          .toList(),
+    );
   }
 
   /// Clears history for one entry (Reset history).
   Future<void> resetHistory(WatchlistEntry entry) async {
-    final current = await loadWatchlist();
-    final updated = current.map((candidate) {
-      if (!candidate.matches(entry.anime)) return candidate;
-      return candidate.copyWith(downloadedEpisodeNumbers: const <int>{});
-    }).toList();
-    await saveWatchlist(updated);
+    await _mutate(
+      (current) => current
+          .map(
+            (candidate) => candidate.matches(entry.anime)
+                ? candidate.copyWith(downloadedEpisodeNumbers: const <int>{})
+                : candidate,
+          )
+          .toList(),
+    );
   }
 }

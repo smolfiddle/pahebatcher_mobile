@@ -63,11 +63,12 @@ class KwikExtractor {
     final direct = _m3u8Pattern.firstMatch(html);
     if (direct != null) return _clean(direct.group(1)!);
 
-    final scripts = RegExp(
-      r'<script[^>]*>([\s\S]*?)</script>',
-      caseSensitive: false,
-    ).allMatches(html).map((m) => m.group(1) ?? '').toList()
-      ..sort((a, b) => b.length.compareTo(a.length));
+    final scripts =
+        RegExp(
+            r'<script[^>]*>([\s\S]*?)</script>',
+            caseSensitive: false,
+          ).allMatches(html).map((m) => m.group(1) ?? '').toList()
+          ..sort((a, b) => b.length.compareTo(a.length));
 
     for (final script in scripts) {
       var current = script;

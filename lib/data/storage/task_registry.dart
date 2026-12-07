@@ -49,8 +49,14 @@ class TaskRegistry {
       final tasks = <DownloadTask>[];
       for (final row in rows) {
         if (row is! Map) continue;
-        final task = DownloadTask.tryParse(row.cast<String, dynamic>());
-        if (task != null) tasks.add(task);
+        // Per-row quarantine (C1-05): one malformed row never erases the
+        // rest of the registry.
+        try {
+          final task = DownloadTask.tryParse(row.cast<String, dynamic>());
+          if (task != null) tasks.add(task);
+        } catch (_) {
+          continue;
+        }
       }
       final queuePaused =
           raw is Map<String, dynamic> && raw['queuePaused'] == true;

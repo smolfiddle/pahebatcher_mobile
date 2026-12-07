@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -14,13 +15,20 @@ import '../../domain/hosts.dart';
 import '../../domain/models/anime.dart';
 import '../../domain/models/audio_variant.dart';
 import '../../domain/models/download_task.dart';
+import '../../domain/models/enqueue_outcome.dart';
 import '../../domain/models/stream_info.dart';
+import '../../domain/title_key.dart';
 import '../../services/download_destination.dart';
 import '../download/hls_engine.dart';
 import '../http/pahe_http_client.dart';
 import '../storage/segment_store.dart';
 import '../storage/task_registry.dart';
 import 'animepahe_repository.dart';
+
+// EnqueueOutcome/EnqueueStatus live in the domain layer (swarm A4-10);
+// re-exported so existing data-layer imports keep working.
+export '../../domain/models/enqueue_outcome.dart'
+    show EnqueueOutcome, EnqueueStatus;
 
 /// Contract from the specification (Appendix C), extended with task listing,
 /// state streams and outcome-aware enqueue the downloads UI needs.
@@ -126,34 +134,7 @@ typedef FindPublished =
 
 /// Deletes a published entry. When [owner] is supplied the native layer
 /// refuses to delete an entry owned by a different task (2026-12-01 fix).
-typedef DeletePublished =
-    Future<bool> Function(Uri uri, {String? owner});
-
-/// Outcome of one [DownloadRepository.enqueue] call (decision D2, defect D-18).
-enum EnqueueStatus {
-  /// A new task was created and queued.
-  queued,
-
-  /// A non-terminal task for the same content already exists.
-  alreadyPresent,
-
-  /// A failed task was reset to queued and will download again.
-  reactivated,
-}
-
-class EnqueueOutcome {
-  const EnqueueOutcome({
-    required this.task,
-    required this.status,
-    this.message,
-  });
-
-  final DownloadTask task;
-  final EnqueueStatus status;
-
-  /// Human-readable detail, e.g. `already downloaded at 1080p`.
-  final String? message;
-}
+typedef DeletePublished = Future<bool> Function(Uri uri, {String? owner});
 
 /// Identity of one admitted run (handoff section 5.4). A run may only mutate
 /// state while its generation is current (INV-S12).
@@ -177,7 +158,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     required Directory tasksRoot,
     required Directory libraryRoot,
     required DownloadSettingsProvider settings,
-    Future<Uint8List> Function(Uint8List ts)? remux,
+    Future<void> Function(List<File> segmentFiles, File output)? remux,
     PublishFile? publish,
     FindPublished? findPublished,
     Future<Uint8List?> Function(String url)? posterBytes,
@@ -191,7 +172,7 @@ class DefaultDownloadRepository implements DownloadRepository {
        _tasksRoot = tasksRoot,
        _libraryRoot = libraryRoot,
        _settings = settings,
-       _remux = remux ?? _remuxInIsolate,
+       _remux = remux ?? _remuxFilesInIsolate,
        _publish = publish,
        _findPublished = findPublished,
        _posterBytes = posterBytes,
@@ -201,8 +182,32 @@ class DefaultDownloadRepository implements DownloadRepository {
        _random = random ?? Random(),
        _clock = clock ?? DateTime.now;
 
-  static Future<Uint8List> _remuxInIsolate(Uint8List ts) {
-    return Isolate.run(() => remuxTsToMp4(ts));
+  /// File-based remux in an isolate (swarm C1-06): segment files are read
+  /// and the MP4 is written inside the isolate, so neither the concatenated
+  /// TS nor the MP4 bytes ever cross an isolate boundary or materialize on
+  /// the main isolate. (The package remuxer itself is still bytes-in-memory
+  /// inside the isolate; vendoring a streaming remuxer is the remaining
+  /// step if device memory still binds on very long episodes.)
+  static Future<void> _remuxFilesInIsolate(
+    List<File> segmentFiles,
+    File output,
+  ) async {
+    final paths = segmentFiles.map((file) => file.path).toList();
+    final outputPath = output.path;
+    await Isolate.run(() async {
+      final builder = BytesBuilder(copy: false);
+      for (final path in paths) {
+        builder.add(await File(path).readAsBytes());
+      }
+      final mp4 = remuxTsToMp4(builder.takeBytes());
+      final handle = await File(outputPath).open(mode: FileMode.write);
+      try {
+        await handle.writeFrom(mp4);
+        await handle.flush();
+      } finally {
+        await handle.close();
+      }
+    });
   }
 
   final AnimePaheRepository _animePahe;
@@ -211,7 +216,7 @@ class DefaultDownloadRepository implements DownloadRepository {
   final Directory _tasksRoot;
   final Directory _libraryRoot;
   final DownloadSettingsProvider _settings;
-  final Future<Uint8List> Function(Uint8List ts) _remux;
+  final Future<void> Function(List<File> segmentFiles, File output) _remux;
   final PublishFile? _publish;
   final FindPublished? _findPublished;
   final Future<Uint8List?> Function(String url)? _posterBytes;
@@ -224,6 +229,11 @@ class DefaultDownloadRepository implements DownloadRepository {
   final Map<String, _Runtime> _runtime = {};
   final Map<String, SegmentStore> _stores = {};
   final Set<Future<void>> _prefetches = {};
+  final Set<Future<void>> _runs = {};
+
+  /// Serializes enqueue so two concurrent calls cannot both pass the dedupe
+  /// scan before either inserts its task (swarm C1-01).
+  Future<void> _enqueueChain = Future<void>.value();
   final Map<String, DateTime> _lastProgressEmit = {};
   final _controller = StreamController<List<DownloadTask>>.broadcast();
   bool _disposed = false;
@@ -346,7 +356,23 @@ class DefaultDownloadRepository implements DownloadRepository {
     return outcomes;
   }
 
+  /// Serialized entry point (swarm C1-01): the dedupe scan and the task
+  /// insertion must be atomic with respect to other enqueues, otherwise two
+  /// concurrent calls both pass the scan (it runs before the MediaStore
+  /// probe await) and create duplicate tasks for one episode.
   Future<EnqueueOutcome> _enqueueOne(
+    Anime anime,
+    AnimeRelease release, {
+    String? qualityLabel,
+  }) {
+    final result = _enqueueChain.then(
+      (_) => _enqueueOneLocked(anime, release, qualityLabel: qualityLabel),
+    );
+    _enqueueChain = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<EnqueueOutcome> _enqueueOneLocked(
     Anime anime,
     AnimeRelease release, {
     String? qualityLabel,
@@ -372,95 +398,90 @@ class DefaultDownloadRepository implements DownloadRepository {
 
     // One task per content key (INV-S7, decision D1/D2). Cancelled tasks do
     // not own the key: re-enqueueing after a cancel creates a fresh task.
-    final existing = _tasks.values
-        .where(
-          (task) => task.dedupeKey == key && task.state != TaskState.cancelled,
-        )
-        .toList();
-    if (existing.isNotEmpty) {
-      final task = existing.first;
-      switch (task.state) {
-        case TaskState.completed:
-          return EnqueueOutcome(
-            task: task,
-            status: EnqueueStatus.alreadyPresent,
-            message: 'already downloaded at ${task.qualityLabel}',
-          );
-        case TaskState.failed:
-          final reactivated = _reactivateForRelease(
-            task,
-            anime,
-            release,
-            settings: settings,
-          );
-          return EnqueueOutcome(
-            task: reactivated,
-            status: EnqueueStatus.reactivated,
-            message: _queuePaused ? 'downloads are paused' : null,
-          );
-        case TaskState.queued:
-        case TaskState.resolving:
-        case TaskState.downloading:
-        case TaskState.assembling:
-        case TaskState.paused:
-        case TaskState.cancelled:
-          return EnqueueOutcome(
-            task: task,
-            status: EnqueueStatus.alreadyPresent,
-          );
-      }
-    }
-
-    // Session IDs rotate on AnimePahe. The same episode can come back under a
-    // different animeSessionId, which used to create a second task, re-download
-    // the episode and publish "E002 - SUB (1).mp4" over the old file. The
-    // library identity is the output identity: sanitized series title + episode
-    // + audio + edition, independent of the rotating session ID.
+    // Session IDs rotate on AnimePahe, so the library identity (sanitized
+    // series title + episode + audio + edition, independent of the rotating
+    // session ID) is evaluated across ALL matches, completed first: a
+    // failed rotated-session task must never shadow a completed copy of the
+    // same episode (swarm C1-02 — previously the first match won and the
+    // episode re-downloaded in full).
     final libraryKey = _libraryKey(
       anime.title,
       release.number,
       release.audio,
       release.edition,
     );
-    for (final task in _tasks.values) {
-      if (task.state == TaskState.cancelled) continue;
-      if (_libraryKey(
+    final libraryMatches = _tasks.values.where((task) {
+      if (task.state == TaskState.cancelled) return false;
+      return _libraryKey(
             task.animeTitle,
             task.episodeNumber,
             task.audio,
             task.edition,
-          ) !=
-          libraryKey) {
-        continue;
+          ) ==
+          libraryKey;
+    }).toList();
+    final exactMatches = libraryMatches
+        .where((task) => task.dedupeKey == key)
+        .toList();
+
+    DownloadTask? firstWhereOrNull(
+      List<DownloadTask> tasks,
+      bool Function(DownloadTask) test,
+    ) {
+      for (final task in tasks) {
+        if (test(task)) return task;
       }
-      if (task.state == TaskState.completed) {
-        return EnqueueOutcome(
-          task: task,
-          status: EnqueueStatus.alreadyPresent,
-          message: 'already downloaded at ${task.qualityLabel}',
-        );
-      }
-      if (task.state == TaskState.failed) {
-        // A stale failed task from an older session: retarget it at the fresh
-        // release instead of creating a duplicate downloader.
-        final reactivated = _reactivateForRelease(
-          task,
-          anime,
-          release,
-          settings: settings,
-        );
-        return EnqueueOutcome(
-          task: reactivated,
-          status: EnqueueStatus.reactivated,
-          message: _queuePaused ? 'downloads are paused' : null,
-        );
-      }
+      return null;
+    }
+
+    final completed = firstWhereOrNull(
+      libraryMatches,
+      (task) => task.state == TaskState.completed,
+    );
+    if (completed != null) {
       return EnqueueOutcome(
-        task: task,
+        task: completed,
         status: EnqueueStatus.alreadyPresent,
-        message: task.state == TaskState.paused
+        message: 'already downloaded at ${completed.qualityLabel}',
+      );
+    }
+    final active =
+        firstWhereOrNull(exactMatches, (task) => !task.isTerminal) ??
+        firstWhereOrNull(libraryMatches, (task) => !task.isTerminal);
+    if (active != null) {
+      return EnqueueOutcome(
+        task: active,
+        status: EnqueueStatus.alreadyPresent,
+        message: active.dedupeKey == key
+            ? null
+            : active.state == TaskState.paused
             ? 'already queued and paused'
             : 'already queued',
+      );
+    }
+    // No completed or active copy: retarget a failed task (exact-session
+    // first, else the most recently updated library match) at the fresh
+    // release instead of creating a duplicate downloader.
+    final failedLibrary =
+        libraryMatches.where((task) => task.state == TaskState.failed).toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final failed =
+        firstWhereOrNull(
+          exactMatches,
+          (task) => task.state == TaskState.failed,
+        ) ??
+        (failedLibrary.isEmpty ? null : failedLibrary.first);
+    if (failed != null) {
+      final reactivated = _reactivateForRelease(
+        failed,
+        anime,
+        release,
+        settings: settings,
+      );
+      return EnqueueOutcome(
+        task: reactivated,
+        status: EnqueueStatus.reactivated,
+        message: _queuePaused ? 'downloads are paused' : null,
       );
     }
 
@@ -471,7 +492,11 @@ class DefaultDownloadRepository implements DownloadRepository {
       try {
         final found = await findPublished(
           folder: _sanitize(anime.title),
-          displayName: _episodeFileName(release.number, release.audio),
+          displayName: _episodeFileName(
+            release.number,
+            release.audio,
+            edition: release.edition,
+          ),
         );
         if (found != null) {
           final existingFile = candidate.copyWith(
@@ -554,6 +579,11 @@ class DefaultDownloadRepository implements DownloadRepository {
     await _persist();
     if (changed) _emit();
     schedule();
+    // Releasing the queue hold re-arms persisted retries that came due
+    // while paused (swarm C1-08).
+    for (final task in _tasks.values) {
+      if (task.state == TaskState.failed) _schedulePersistedRetry(task);
+    }
   }
 
   @override
@@ -656,10 +686,13 @@ class DefaultDownloadRepository implements DownloadRepository {
       runtime.cancelled = false;
       runtime.resolved = null;
       runtime.resolving = null;
+      // Fence any prefetch captured under the old generation (C1-07).
+      runtime.generation++;
       // Manual resume/retry resets the auto-retry counter (fresh user intent).
       _tasks[taskId] = task.copyWith(
         state: TaskState.queued,
         clearError: true,
+        clearRetryAfter: true,
         resetAutoRetries: true,
         updatedAt: _clock(),
       );
@@ -684,9 +717,11 @@ class DefaultDownloadRepository implements DownloadRepository {
       runtime.cancelled = false;
       runtime.resolved = null;
       runtime.resolving = null;
+      runtime.generation++;
       _tasks[taskId] = task.copyWith(
         state: _queuePaused ? TaskState.paused : TaskState.queued,
         clearError: true,
+        clearRetryAfter: true,
         resetAutoRetries: true,
         updatedAt: _clock(),
       );
@@ -716,6 +751,13 @@ class DefaultDownloadRepository implements DownloadRepository {
     }
     _tasks.remove(taskId);
 
+    // Persist the removal FIRST (swarm C1-12): a process kill during the
+    // destructive cleanup below must not resurrect a deleted task from the
+    // old registry row. Orphaned output/store artifacts left by a kill are
+    // reclaimed by the restore-time sweep (C1-20).
+    await _persist();
+    _emit();
+
     if (deleteOutput) {
       final output = task.outputPath;
       // A borrowed output points at a file published by another task, on both
@@ -727,6 +769,8 @@ class DefaultDownloadRepository implements DownloadRepository {
           try {
             final file = File(output.toFilePath());
             if (await file.exists()) await file.delete();
+            final sidecar = File('${file.path}.owner');
+            if (await sidecar.exists()) await sidecar.delete();
           } on FileSystemException {
             // The file may already be gone; forgetting the task still wins.
           } on UnsupportedError {
@@ -742,8 +786,6 @@ class DefaultDownloadRepository implements DownloadRepository {
     } else {
       await SegmentStore(root: _tasksRoot, taskId: taskId).deleteTask();
     }
-    await _persist();
-    _emit();
     schedule();
   }
 
@@ -752,10 +794,15 @@ class DefaultDownloadRepository implements DownloadRepository {
     final registryState = await _registry.loadState();
     _queuePaused = registryState.queuePaused;
     final loaded = registryState.tasks;
-    if (loaded.isEmpty) return;
+    if (loaded.isEmpty) {
+      await _sweepOrphanStores();
+      return;
+    }
 
     // Consolidate duplicate legacy tasks by content key (D-13, decision D2):
-    // prefer completed, then the most recently updated.
+    // prefer completed, then the most recently updated. A second pass by
+    // library identity collapses rotated-session duplicates the same way
+    // enqueue does (swarm C1-02): completed wins over a stale failed copy.
     final canonical = <String, DownloadTask>{};
     for (final task in loaded) {
       final key = task.dedupeKey;
@@ -766,8 +813,21 @@ class DefaultDownloadRepository implements DownloadRepository {
       }
       canonical[key] = _preferCanonical(existing, task);
     }
+    final byLibrary = <String, DownloadTask>{};
+    for (final task in canonical.values) {
+      final key = _libraryKey(
+        task.animeTitle,
+        task.episodeNumber,
+        task.audio,
+        task.edition,
+      );
+      final existing = byLibrary[key];
+      byLibrary[key] = existing == null
+          ? task
+          : _preferCanonical(existing, task);
+    }
 
-    final merged = canonical.values.toList();
+    final merged = byLibrary.values.toList();
     // Legacy rows have no sequence: order by createdAt then task ID and
     // assign sequences after the highest known one (INV-S4, INV-S15).
     final ordered = [...merged]
@@ -805,7 +865,17 @@ class DefaultDownloadRepository implements DownloadRepository {
             lastError: 'No output recorded',
             updatedAt: _clock(),
           );
-        } else if (output.scheme != 'content') {
+        } else if (output.scheme == 'content') {
+          // content:// outputs were previously trusted blindly (swarm
+          // C1-11): verify the published entry still resolves to this URI.
+          if (!await _contentOutputExists(task)) {
+            task = task.copyWith(
+              state: TaskState.failed,
+              lastError: 'Downloaded file is missing',
+              updatedAt: _clock(),
+            );
+          }
+        } else {
           try {
             final file = File(output.toFilePath());
             if (!await file.exists() || await file.length() <= 0) {
@@ -832,10 +902,66 @@ class DefaultDownloadRepository implements DownloadRepository {
       }
     }
     nextSequenceFromTasks();
+    await _sweepOrphanStores();
     _lastOutputValidation = _clock();
     await _persist();
     _emit();
     schedule();
+    // Re-arm persisted auto-retries lost to a process kill (swarm C1-08).
+    for (final task in _tasks.values) {
+      if (task.state == TaskState.failed) _schedulePersistedRetry(task);
+    }
+  }
+
+  /// Deletes segment-store directories that no restored/current task owns
+  /// (swarm C1-20): canonical-loser duplicates, tasks deleted before a kill
+  /// interrupted cleanup, and other orphans must not leak disk forever.
+  Future<void> _sweepOrphanStores() async {
+    try {
+      if (!await _tasksRoot.exists()) return;
+      await for (final entity in _tasksRoot.list()) {
+        if (entity is! Directory) continue;
+        final name = p.basename(entity.path);
+        if (!_tasks.containsKey(name)) {
+          try {
+            await entity.delete(recursive: true);
+          } catch (_) {
+            // A locked/racing directory is retried on the next restore.
+          }
+        }
+      }
+    } catch (_) {
+      // Sweep is best-effort; restore must not fail because of it.
+    }
+  }
+
+  /// Verifies a MediaStore (content://) output still resolves to the task's
+  /// recorded URI (swarm C1-11). Probes both the editioned and legacy
+  /// filenames. Returns true when unverifiable (no probe configured or the
+  /// probe itself fails) so a transient lookup error never flips a good
+  /// download to failed.
+  Future<bool> _contentOutputExists(DownloadTask task) async {
+    final find = _findPublished;
+    final output = task.outputPath;
+    if (find == null || output == null) return true;
+    final names = <String>{
+      _episodeFileName(task.episodeNumber, task.audio, edition: task.edition),
+      _episodeFileName(task.episodeNumber, task.audio),
+    };
+    for (final name in names) {
+      try {
+        final found = await find(
+          folder: _sanitize(task.animeTitle),
+          displayName: name,
+        );
+        if (found != null && found.uri.toString() == output.toString()) {
+          return true;
+        }
+      } catch (_) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -855,14 +981,28 @@ class DefaultDownloadRepository implements DownloadRepository {
       if (task.state != TaskState.completed) continue;
       final output = task.outputPath;
       if (output == null) continue;
-      if (output.scheme == 'content') continue;
-      try {
-        final file = File(output.toFilePath());
-        if (await file.exists() && await file.length() > 0) continue;
-      } on UnsupportedError {
-        // Corrupt path; treat as missing below.
+      var missing = false;
+      if (output.scheme == 'content') {
+        missing = !await _contentOutputExists(task);
+      } else {
+        try {
+          final file = File(output.toFilePath());
+          missing = !await file.exists() || await file.length() <= 0;
+        } on UnsupportedError {
+          // Corrupt path; treat as missing below.
+          missing = true;
+        }
       }
-      _tasks[task.taskId] = task.copyWith(
+      if (!missing) continue;
+      // Re-read before writing (swarm C1-13): the task may have been
+      // deleted or changed while the stat pass awaited.
+      final current = _tasks[task.taskId];
+      if (current == null ||
+          current.state != TaskState.completed ||
+          current.outputPath != output) {
+        continue;
+      }
+      _tasks[task.taskId] = current.copyWith(
         state: TaskState.failed,
         lastError: 'File deleted outside app',
         updatedAt: _clock(),
@@ -905,6 +1045,13 @@ class DefaultDownloadRepository implements DownloadRepository {
     }
     await Future.wait(_prefetches.map((run) => run.catchError((Object _) {})));
     _prefetches.clear();
+    // Active runs must quiesce before dispose returns (swarm C1-14): a
+    // successor repository on the same roots must never overlap a still-
+    // writing predecessor on the same segment store.
+    if (_runs.isNotEmpty) {
+      await Future.wait(_runs.map((run) => run.catchError((Object _) {})));
+      _runs.clear();
+    }
     // Non-destructive (P6.5 PERF-01): dispose runs on provider rebuilds, not
     // only process teardown, so segment stores stay on disk. Restore
     // reconciles them on the next repository; cancel/delete remove their own
@@ -959,7 +1106,13 @@ class DefaultDownloadRepository implements DownloadRepository {
       // Persisted diagnostics (P6.5 ARCH-14): runGeneration was parsed and
       // stored but never written; record it on admission.
       _tasks[task.taskId] = task.copyWith(runGeneration: runtime.generation);
-      unawaited(_runTask(token));
+      final run = _runTask(token);
+      _runs.add(run);
+      unawaited(
+        run.whenComplete(() {
+          _runs.remove(run);
+        }),
+      );
     }
     _prefetchResolutions(runnable, settings.resolveAhead);
   }
@@ -977,15 +1130,23 @@ class DefaultDownloadRepository implements DownloadRepository {
       if (runtime.resolved != null || runtime.resolving != null) continue;
       final future = _resolve(task, runtime.cancel);
       runtime.resolving = future;
+      // Generation-tagged (swarm C1-07): a resolver completing after a
+      // pause/reactivate must not install its now-stale stream, and the
+      // completion handler must never clear a newer future.
+      final generation = runtime.generation;
       late final Future<void> tracked;
       tracked = future
           .then((stream) {
-            if (!runtime.paused && !runtime.cancelled) {
+            if (runtime.generation == generation &&
+                !runtime.paused &&
+                !runtime.cancelled) {
               runtime.resolved = stream;
             }
           })
           .whenComplete(() {
-            runtime.resolving = null;
+            if (identical(runtime.resolving, future)) {
+              runtime.resolving = null;
+            }
             _prefetches.remove(tracked);
           })
           .catchError((Object _) {
@@ -1108,9 +1269,13 @@ class DefaultDownloadRepository implements DownloadRepository {
       final completed = task.copyWith(
         state: TaskState.completed,
         outputPath: output,
+        // Own published output from here on (swarm C1-21): a retry that
+        // publishes its own file must not stay flagged borrowed.
+        borrowedOutput: false,
         completedSegments: manifest.totalSegments,
         failedSegments: 0,
         clearError: true,
+        clearRetryAfter: true,
         resetAutoRetries: true,
         updatedAt: _clock(),
       );
@@ -1119,13 +1284,26 @@ class DefaultDownloadRepository implements DownloadRepository {
       if (runtime != null && runtime.generation == token.generation) {
         _runtime.remove(taskId);
       }
+      // Persist completion BEFORE temp cleanup (swarm C1-19): a cleanup or
+      // persist failure must never rewrite a valid, published download as
+      // failed. Both are best-effort from here; the in-memory completed
+      // state is authoritative for this session and the next successful
+      // persist writes the full snapshot.
+      try {
+        await _persist();
+      } catch (error) {
+        debugPrint('Download $taskId completion persist failed: $error');
+      }
       if (!(runtime?.settings.keepTemp ?? false)) {
         final store = _stores.remove(taskId);
         if (store != null) {
-          await store.deleteTask();
+          try {
+            await store.deleteTask();
+          } catch (_) {
+            // Temp cleanup is best-effort; the restore sweep reclaims it.
+          }
         }
       }
-      await _persist();
       _emit();
     } on ChallengeRequiredException catch (error) {
       await _failIfCurrent(token, error);
@@ -1192,7 +1370,22 @@ class DefaultDownloadRepository implements DownloadRepository {
     if (existing != null &&
         existing.playlistHash == null &&
         existing.totalSegments == plan.segmentCount) {
-      return existing;
+      // Stamp the legacy manifest with the current fingerprint on first
+      // verified reuse (swarm C1-23) so the unverified same-count path can
+      // only ever be taken once, not on every resume.
+      final stamped = SegmentManifest(
+        taskId: existing.taskId,
+        episodeNumber: existing.episodeNumber,
+        episodeSessionId: existing.episodeSessionId,
+        audio: existing.audio,
+        qualityLabel: existing.qualityLabel,
+        totalSegments: existing.totalSegments,
+        updatedAt: existing.updatedAt,
+        playlistHash: fingerprint,
+        segments: Map<int, SegmentRecord>.of(existing.segments),
+      );
+      await store.writeManifest(stamped);
+      return stamped;
     }
     if (existing != null) {
       await store.reset();
@@ -1217,6 +1410,13 @@ class DefaultDownloadRepository implements DownloadRepository {
     final pending = await store.missingOrCorrupt(manifest);
     var nextIndex = 0;
     var failure = false;
+    // First root-cause segment error (swarm C1-09): preserved through the
+    // failure throw so retry classification and the UI see the real class
+    // (e.g. disk-full StorageException) instead of a generic network error.
+    AppException? firstError;
+    // Set on a fatal (challenge) error so siblings stop starting new
+    // segments instead of fetching behind a terminal failure (C1-18).
+    var fatal = false;
     // Coalesced manifest writes (P6.5 PERF-06): the serialized store chain
     // makes concurrent writes safe, but a full encode+fsync+rename per
     // segment is O(n²) per episode. A crash inside the window costs at most
@@ -1227,7 +1427,7 @@ class DefaultDownloadRepository implements DownloadRepository {
 
     Future<void> worker() async {
       while (true) {
-        if (!_isCurrent(token) || _isStopped(token)) return;
+        if (fatal || !_isCurrent(token) || _isStopped(token)) return;
         final slot = nextIndex++;
         if (slot >= pending.length) return;
         final index = pending[slot];
@@ -1250,11 +1450,12 @@ class DefaultDownloadRepository implements DownloadRepository {
           if (!_isCurrent(token)) return;
           _updateProgress(token, manifest);
         } on ChallengeRequiredException {
+          fatal = true;
           rethrow;
         } on _RunStopped {
           // User pause/cancel exits the loop without a failed record (N11).
           return;
-        } on AppException {
+        } on AppException catch (error) {
           // User pause/cancel never writes a failed segment record (N11).
           if (_isStopped(token) || !_isCurrent(token)) return;
           manifest.segments[index] =
@@ -1271,6 +1472,7 @@ class DefaultDownloadRepository implements DownloadRepository {
           if (!_isCurrent(token)) return;
           _updateProgress(token, manifest);
           failure = true;
+          firstError ??= error;
         }
       }
     }
@@ -1279,7 +1481,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     await Future.wait(workers);
     await store.writeManifest(manifest);
     if (failure) {
-      throw const NetworkException('One or more segments failed');
+      throw firstError ?? const NetworkException('One or more segments failed');
     }
     // Completeness gate without re-hashing (P6.5 PERF-03/ARCH-12): the write
     // path already recorded the checksum of the exact renamed bytes, so the
@@ -1380,50 +1582,58 @@ class DefaultDownloadRepository implements DownloadRepository {
     SegmentStore store,
     SegmentManifest manifest,
   ) async {
-    final ts = await store.readAllSegments(manifest.totalSegments);
-    // Pass bytes directly; BytesBuilder.takeBytes() already returns
-    // Uint8List. The previous Uint8List.fromList copy doubled peak memory
-    // (audit D-17).
-    final mp4 = await _remux(ts);
-    if (mp4.isEmpty) {
-      throw const StorageException('Remux produced an empty MP4');
-    }
     if (!_isCurrent(token) || _isStopped(token)) return null;
 
     final animeDir = Directory(
       p.join(_libraryRoot.path, _sanitize(task.animeTitle)),
     );
     await animeDir.create(recursive: true);
-    final name = _episodeFileName(task.episodeNumber, task.audio);
+    final name = _episodeFileName(
+      task.episodeNumber,
+      task.audio,
+      edition: task.edition,
+    );
     var target = File(p.join(animeDir.path, name));
-    // Decision D7: never silently replace another task's output.
+    // Decision D7: never silently replace another task's output. An
+    // existing file with NO recorded owner (legacy/manual, or a kill
+    // between rename and sidecar in older builds) counts as a collision
+    // too (swarm C1-17): suffix instead of overwriting unknown content.
     if (await target.exists()) {
       final owner = await _ownerOf(target);
-      if (owner != null && owner != task.taskId) {
+      if (owner != task.taskId) {
+        final stem = name.endsWith('.mp4')
+            ? name.substring(0, name.length - 4)
+            : name;
         target = File(
           p.join(
             animeDir.path,
-            'E${task.episodeNumber.toString().padLeft(3, '0')} - '
-            '${task.audio.name.toUpperCase()} '
+            '$stem '
             '[${task.episodeSessionId.substring(0, min(6, task.episodeSessionId.length))}].mp4',
           ),
         );
       }
     }
+    // File-based remux (swarm C1-06): segments are read and the MP4 is
+    // written by the remux step itself; no whole-episode byte copies cross
+    // isolate boundaries on this side.
     final temp = File('${target.path}.tmp');
-    final handle = await temp.open(mode: FileMode.write);
     try {
-      await handle.writeFrom(mp4);
-      await handle.flush();
-    } finally {
-      await handle.close();
+      await _remux(store.segmentFiles(manifest.totalSegments), temp);
+    } catch (_) {
+      await temp.delete().catchError((Object _) => temp);
+      rethrow;
     }
     if (!_isCurrent(token) || _isStopped(token)) {
       await temp.delete().catchError((Object _) => temp);
       return null;
     }
-    await temp.rename(target.path);
-    // Write ownership sidecar for collision detection (decision D7).
+    if (!await temp.exists() || await temp.length() <= 0) {
+      await temp.delete().catchError((Object _) => temp);
+      throw const StorageException('Remux produced an empty MP4');
+    }
+    // Ownership sidecar BEFORE the rename (swarm C1-17): a kill between
+    // rename and sidecar previously left an ownerless file that the next
+    // task would overwrite. A sidecar without its file is harmless.
     try {
       await File(
         '${target.path}.owner',
@@ -1431,6 +1641,7 @@ class DefaultDownloadRepository implements DownloadRepository {
     } on FileSystemException {
       // Sidecar is best-effort; collision detection degrades gracefully.
     }
+    await temp.rename(target.path);
 
     final length = await target.length();
     if (length <= 0) {
@@ -1449,21 +1660,30 @@ class DefaultDownloadRepository implements DownloadRepository {
       );
       if (!_isCurrent(token) || _isStopped(token)) {
         // A cancel/delete during publish must not leave a public copy the
-        // task does not own. Best-effort rollback.
+        // task does not own. Best-effort rollback of the public copy and
+        // the local staging file + sidecar (swarm C1-20).
         if (published != null) {
           await _deletePublished(published, owner: task.taskId);
         }
+        await target.delete().catchError((Object _) => target);
+        await File(
+          '${target.path}.owner',
+        ).delete().catchError((Object _) => target);
         return null;
       }
-      if (published != null) {
-        await _publishPoster(task, folder, animeDir);
-        try {
-          await target.delete();
-        } on FileSystemException {
-          // Staging copy is best-effort once the public copy exists.
-        }
-        return published;
+      if (published == null) {
+        // Publish was configured but failed (swarm C1-10): fail honestly
+        // with the segment store intact for retry, instead of completing
+        // against a private staging file the user cannot find in Downloads.
+        throw const StorageException('Could not publish episode to Downloads');
       }
+      await _publishPoster(task, folder, animeDir);
+      try {
+        await target.delete();
+      } on FileSystemException {
+        // Staging copy is best-effort once the public copy exists.
+      }
+      return published;
     }
     return target.uri;
   }
@@ -1508,16 +1728,38 @@ class DefaultDownloadRepository implements DownloadRepository {
     if (!_isCurrent(token)) return;
     final task = _tasks[token.taskId];
     if (task == null) return;
+    // Persist the retry deadline WITH the failure (swarm C1-08): previously
+    // the pending retry lived only in an in-memory sleep closure, so a
+    // process kill, dispose, or queue-pause during backoff silently lost it.
+    final attempt = task.autoRetries;
+    final retryDue =
+        _isTransientRetry(error) &&
+        _settings().autoRetry &&
+        attempt < _maxAutoRetries;
+    final due = retryDue
+        ? _clock().add(Duration(seconds: 10 << attempt))
+        : null;
     final next = task.copyWith(
       state: TaskState.failed,
       lastError: error.message,
+      retryAfter: due,
+      clearRetryAfter: !retryDue,
       updatedAt: _clock(),
     );
     _tasks[token.taskId] = next;
     await _persist();
     _emit();
-    _scheduleAutoRetry(token, next, error);
+    if (retryDue && due != null && !_queuePaused) {
+      // Sleep the exact backoff now; the persisted deadline (due) is what
+      // restore/resume re-arming uses, so an epsilon of clock drift between
+      // the two computations cannot shorten the fresh-failure wait.
+      _schedulePersistedRetry(next, delay: Duration(seconds: 10 << attempt));
+    }
   }
+
+  static bool _isTransientRetry(AppException error) =>
+      error is NetworkException ||
+      (error is ExtractionException && error is! AudioUnavailableException);
 
   /// Maximum automatic re-queue after a failure before the task stays
   /// Failed for the user (2026-11-03: season batches hit per-release
@@ -1526,43 +1768,46 @@ class DefaultDownloadRepository implements DownloadRepository {
   static const _maxAutoRetries = 3;
 
   /// Task-level auto-retry: after a TRANSIENT network or Kwik-unpack failure,
-  /// re-queue the task after a growing delay (10s, 20s, 40s). Non-transient
-  /// failures (challenge, parse, storage, requested audio unavailable) stay
-  /// failed for the user: retrying them burns time and hides the real cause. The
-  /// continuation only fires when the task is still failed under the same
-  /// run generation — a manual resume, re-enqueue, cancel or delete wins the
-  /// race by landing a different state, so nothing needs hard cancellation.
-  void _scheduleAutoRetry(
-    RunToken token,
-    DownloadTask failed,
-    AppException error,
-  ) {
-    final transient =
-        error is NetworkException ||
-        (error is ExtractionException && error is! AudioUnavailableException);
-    if (!_settings().autoRetry || !transient) return;
-    if (_queuePaused) return;
-    final attempt = failed.autoRetries;
-    if (attempt >= _maxAutoRetries) return;
+  /// re-queue the task after a growing delay (10s, 20s, 40s). The deadline is
+  /// persisted on the task (`retryAfter`, swarm C1-08), so restore and
+  /// resume-all re-arm it after a kill/pause. The timer only fires when the
+  /// task is still failed with the same deadline — a manual resume,
+  /// re-enqueue, cancel or delete clears/changes it, so nothing needs hard
+  /// cancellation. Non-transient failures (challenge, parse, storage,
+  /// requested audio unavailable) never get a deadline.
+  void _schedulePersistedRetry(DownloadTask failed, {Duration? delay}) {
+    final due = failed.retryAfter;
+    if (due == null || _disposed) return;
+    if (!_settings().autoRetry) return;
+    if (failed.autoRetries >= _maxAutoRetries) return;
+    // Ensure a runtime exists for the fire-time paused/cancelled checks
+    // (restored failed tasks may not have one yet).
+    _runtime.putIfAbsent(failed.taskId, () => _Runtime(settings: _settings()));
+    final remaining = delay ?? due.difference(_clock());
     unawaited(() async {
-      await _sleep(Duration(seconds: 10 << attempt));
-      final task = _tasks[token.taskId];
-      if (_disposed || task == null || _queuePaused) return;
-      if (task.state != TaskState.failed) return;
-      final runtime = _runtime[token.taskId];
-      if (runtime == null || runtime.paused || runtime.cancelled) return;
-      if (!_isCurrent(token)) return;
-      final requeued = task.copyWith(
-        state: TaskState.queued,
-        autoRetries: task.autoRetries + 1,
-        clearError: true,
-        updatedAt: _clock(),
-      );
-      _tasks[token.taskId] = requeued;
-      await _persist();
-      _emit();
-      schedule();
+      await _sleep(remaining.isNegative ? Duration.zero : remaining);
+      await _firePersistedRetry(failed.taskId, due);
     }());
+  }
+
+  Future<void> _firePersistedRetry(String taskId, DateTime due) async {
+    if (_disposed || _queuePaused) return;
+    final task = _tasks[taskId];
+    if (task == null || task.state != TaskState.failed) return;
+    if (task.retryAfter != due) return;
+    final runtime = _runtime[taskId];
+    if (runtime == null || runtime.paused || runtime.cancelled) return;
+    final requeued = task.copyWith(
+      state: TaskState.queued,
+      autoRetries: task.autoRetries + 1,
+      clearError: true,
+      clearRetryAfter: true,
+      updatedAt: _clock(),
+    );
+    _tasks[taskId] = requeued;
+    await _persist();
+    _emit();
+    schedule();
   }
 
   /// Clears admission state for this generation and refills (D-01). A stale
@@ -1605,6 +1850,9 @@ class DefaultDownloadRepository implements DownloadRepository {
     runtime.cancelled = false;
     runtime.resolved = null;
     runtime.resolving = null;
+    // Fence prefetches/resolutions captured under the old release (C1-07)
+    // and drop stale output state from the failed incarnation (C1-21).
+    runtime.generation++;
     final reactivated = task.copyWith(
       animeSessionId: anime.sessionId,
       animeTitle: anime.title,
@@ -1616,6 +1864,9 @@ class DefaultDownloadRepository implements DownloadRepository {
       audio: release.audio,
       state: _queuePaused ? TaskState.paused : TaskState.queued,
       clearError: true,
+      clearRetryAfter: true,
+      clearOutputPath: true,
+      borrowedOutput: false,
       resetAutoRetries: true,
       updatedAt: _clock(),
     );
@@ -1628,22 +1879,33 @@ class DefaultDownloadRepository implements DownloadRepository {
     int episodeNumber,
     AudioVariant audio,
     String? edition,
-  ) {
-    final titleKey = _sanitize(title).toLowerCase();
-    final editionKey = (edition == null || edition.isEmpty) ? '' : ':$edition';
-    return '$titleKey:$episodeNumber:${audio.name}$editionKey';
+  ) => DownloadTask.buildLibraryKey(
+    title,
+    episodeNumber,
+    audio,
+    edition: edition,
+  );
+
+  /// Output filename. Edition participates when present (swarm C1-03):
+  /// without it, a second edition of the same episode+audio published to
+  /// the first edition's filename and the native layer returned the first
+  /// edition's URI as the second task's output — a silent wrong-content
+  /// completion.
+  static String _episodeFileName(
+    int number,
+    AudioVariant audio, {
+    String? edition,
+  }) {
+    final base =
+        'E${number.toString().padLeft(3, '0')} - '
+        '${audio.name.toUpperCase()}';
+    if (edition == null || edition.trim().isEmpty) return '$base.mp4';
+    final safeEdition = edition.replaceAll(RegExp(r'[^\w\s.-]'), '').trim();
+    if (safeEdition.isEmpty) return '$base.mp4';
+    return '$base ($safeEdition).mp4';
   }
 
-  static String _episodeFileName(int number, AudioVariant audio) {
-    return 'E${number.toString().padLeft(3, '0')} - '
-        '${audio.name.toUpperCase()}.mp4';
-  }
-
-  static String _sanitize(String title) {
-    final cleaned = title.replaceAll(RegExp(r'[^\w\s.-]'), '').trim();
-    final collapsed = cleaned.replaceAll(RegExp(r'\s+'), ' ');
-    return collapsed.isEmpty ? 'Unknown Anime' : collapsed;
-  }
+  static String _sanitize(String title) => sanitizeForPath(title);
 }
 
 /// Internal control-flow signal: the run stopped because the user paused or

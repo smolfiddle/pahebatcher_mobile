@@ -6,10 +6,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Kept separate from the query controller so a search can still run if the
 /// history store is unavailable (e.g. a restored backup with no preferences).
 class RecentSearchRepository {
-  const RecentSearchRepository();
+  RecentSearchRepository();
 
   static const _key = 'recent_searches_v1';
   static const _limit = 8;
+
+  /// Serializes mutations (swarm A4-14): rapid successive adds previously
+  /// raced load→write and lost entries (last writer won).
+  Future<void> _chain = Future<void>.value();
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final run = _chain.then((_) => action());
+    _chain = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
 
   Future<List<String>> load() async {
     try {
@@ -23,44 +33,51 @@ class RecentSearchRepository {
     }
   }
 
-  Future<List<String>> add(String query) async {
+  Future<List<String>> add(String query) {
     final cleaned = _clean(query);
     if (cleaned.isEmpty) return load();
-    final current = await load();
-    final next = [
-      cleaned,
-      ...current.where(
-        (entry) => entry.toLowerCase() != cleaned.toLowerCase(),
-      ),
-    ].take(_limit).toList();
-    await _write(next);
-    return next;
+    return _serialized(() async {
+      final current = await load();
+      final next = [
+        cleaned,
+        ...current.where(
+          (entry) => entry.toLowerCase() != cleaned.toLowerCase(),
+        ),
+      ].take(_limit).toList();
+      // Return what is actually persisted: on write failure, reload rather
+      // than claiming a history that was never saved (swarm A4-14).
+      return await _write(next) ? next : load();
+    });
   }
 
-  Future<List<String>> remove(String query) async {
-    final current = await load();
-    final next = current
-        .where((entry) => entry.toLowerCase() != query.toLowerCase())
-        .toList();
-    await _write(next);
-    return next;
+  Future<List<String>> remove(String query) {
+    return _serialized(() async {
+      final current = await load();
+      final next = current
+          .where((entry) => entry.toLowerCase() != query.toLowerCase())
+          .toList();
+      return await _write(next) ? next : load();
+    });
   }
 
-  Future<void> clear() async {
+  Future<void> clear() {
+    return _serialized(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_key);
+      } catch (_) {
+        // History is a convenience; never block search on it.
+      }
+    });
+  }
+
+  Future<bool> _write(List<String> values) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_key);
+      return await prefs.setStringList(_key, values);
     } catch (_) {
       // History is a convenience; never block search on it.
-    }
-  }
-
-  Future<void> _write(List<String> values) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_key, values);
-    } catch (_) {
-      // History is a convenience; never block search on it.
+      return false;
     }
   }
 

@@ -6,7 +6,9 @@ import '../../domain/models/download_series_group.dart';
 import '../../domain/models/download_task.dart';
 import '../providers/download_providers.dart';
 import '../widgets/anime_poster.dart';
+import '../widgets/app_feedback.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/error_view.dart';
 import 'download_series_screen.dart';
 
 class DownloadsScreen extends ConsumerStatefulWidget {
@@ -56,7 +58,11 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     } on Object catch (error) {
       if (mounted) {
         messenger.showSnackBar(
-          SnackBar(content: Text('Download action failed: $error')),
+          SnackBar(
+            content: Text(
+              'Download action failed: ${friendlyErrorMessage(error)}',
+            ),
+          ),
         );
       }
     } finally {
@@ -65,28 +71,17 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
   }
 
   Future<void> _deleteSeries(DownloadSeriesGroup group) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('Delete ${group.title}?'),
-        content: Text(
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete ${group.title}?',
+      content:
           'Remove all ${group.tasks.length} downloads and their files '
           'from the device.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep'),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm-delete-series'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Delete all'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Delete all',
+      destructive: true,
+      confirmKey: const ValueKey('confirm-delete-series'),
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     final repository = await ref.read(downloadRepositoryProvider.future);
     for (final task in group.tasks) {
@@ -175,11 +170,9 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
       ),
       body: downloads.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stackTrace) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text('Downloads unavailable: $error'),
-          ),
+        error: (error, stackTrace) => ProviderErrorView(
+          error: error,
+          onRetry: () => ref.invalidate(downloadsProvider),
         ),
         data: (tasks) {
           if (tasks.isEmpty) {
