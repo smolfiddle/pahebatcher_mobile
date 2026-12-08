@@ -255,7 +255,7 @@ class _SettingsBody extends ConsumerWidget {
               SizedBox(width: 16),
               Expanded(
                 child: Text(
-                  'PaheBatcher 1.2.4\n'
+                  'PaheBatcher 1.2.5\n'
                   'Flutter Android port of the pahebatcher CLI.',
                 ),
               ),

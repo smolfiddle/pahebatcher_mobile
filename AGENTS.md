@@ -76,7 +76,11 @@ in the evidence doc: the in-isolate remuxer is still bytes-in-memory inside
 the isolate, the §5.1 god-file split stays deferred (ARCH-04), and device
 verification is still open. Evidence:
 `docs/SWARM_FIX_EVIDENCE_2026-12-07.md` (217 tests green, analyze clean,
-debug+release APKs build).
+debug+release APKs build). A Stage-7 device pass (TECNO KL6, TAM uitap
+driver; `docs/evidence/swarm_2026-12-07/TEST_NOTES.md`) then fixed the
+stream-banner status-bar overlap and the stop-teardown wedge. Released
+2026-12-08 as v1.2.5 (tag `v1.2.5`); evidence:
+`docs/V1_2_5_FIX_EVIDENCE.md`.
 
 ## Non-negotiables
 
