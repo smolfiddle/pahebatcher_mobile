@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Batch anime downloader for Android.</strong><br/>
-  Search, queue a season, pause the queue, and stream with mpv.
+  Search, queue a season, pause the queue, download in the background, and stream to your player.
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
   ·
   <a href="spec_flutter_pahebatcher.md">Specification</a>
   ·
-  <a href="docs/V1_2_0_FIX_EVIDENCE.md">latest evidence</a>
+  <a href="docs/V1_2_5_FIX_EVIDENCE.md">latest release evidence</a>
 </p>
 
 ---
@@ -28,7 +28,7 @@
 | **Resume** | Interrupted downloads continue from the last verified segment, never from zero. |
 | **Queue control** | Pause all, resume all, retry failed; the pause survives a restart. |
 | **No accidental re-downloads** | Dedupe follows the series, not AnimePahe's rotating session ID, and checks the public Downloads folder before starting. |
-| **Streaming** | Tokenized loopback HLS proxy → mpv. Backpressured writes, automatic re-resolve when a CDN token expires, and a Stop control. Keep PaheBatcher in a floating window while mpv plays. |
+| **Streaming** | Tokenized loopback HLS proxy → your player (mpv preferred). Backpressured writes, automatic re-resolve when a CDN token expires, and a Stop control. A keep-alive service lets the proxy keep serving while the player plays fullscreen — no floating window needed. |
 | **Watchlist check** | Check now re-scans saved series, queues only missing episodes, remembers deletions, and never re-downloads a file that is already present. |
 | **Browser check up front** | On first launch the app offers to solve the Cloudflare check (or enter a cookie manually). Skip it and use offline features; core actions re-offer it. |
 | **Posters** | Series posters are read from the downloaded `poster.jpg` beside the episodes; tap the detail-page poster to expand it. |
@@ -49,14 +49,15 @@ Download the latest APK from
 
 ## Screenshots
 
-Captured on v1.1.2; the layouts below are unchanged in v1.2.0. The startup
-browser-check gate, stream Stop banner and watchlist Check now controls are
-new in v1.2.0 and not shown here yet.
+Downloads, detail, search and streaming shots recaptured on v1.2.5
+(`docs/evidence/swarm_2026-12-07/`); the rest date from v1.1.2 and their
+layouts are largely unchanged. The startup browser-check gate and watchlist
+Check now controls (v1.2.0+) are not shown here.
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/evidence/v1_1_2/01-downloads.png" alt="Downloads tab" width="230"/><br/>
+      <img src="docs/evidence/swarm_2026-12-07/13-downloads-after-dubs.png" alt="Downloads tab" width="230"/><br/>
       <sub><b>Downloads</b> — queue state, aggregate progress, series groups</sub>
     </td>
     <td align="center" width="33%">
@@ -64,22 +65,22 @@ new in v1.2.0 and not shown here yet.
       <sub><b>Local series</b> — every episode, progress, pause/retry/cancel</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/evidence/v1_1_2/03-detail-actions.png" alt="Series detail with visible batch buttons" width="230"/><br/>
-      <sub><b>Series detail</b> — visible Download all / Range buttons</sub>
+      <img src="docs/evidence/swarm_2026-12-07/06-detail-dub-selected.png" alt="Series detail with SUB/DUB chips and visible batch buttons" width="230"/><br/>
+      <sub><b>Series detail</b> — SUB/DUB chips, visible Download all / Range buttons</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
-      <img src="docs/evidence/v1_1_2/04-recent-searches.png" alt="Search and recent searches" width="230"/><br/>
-      <sub><b>Search</b> — recent searches, removals and Clear all</sub>
+      <img src="docs/evidence/swarm_2026-12-07/04-search-results.png" alt="Search results with watchlist bookmark buttons" width="230"/><br/>
+      <sub><b>Search</b> — results with bookmark buttons, recent searches</sub>
     </td>
     <td align="center" width="33%">
       <img src="docs/evidence/v1_1_2/05-settings.png" alt="Settings" width="230"/><br/>
       <sub><b>Settings</b> — quality, audio, workers, retries, cache</sub>
     </td>
     <td align="center" width="33%">
-      <img src="docs/evidence/v1_1_2/06-streaming.png" alt="mpv streaming" width="230"/><br/>
-      <sub><b>Streaming</b> — mpv through the loopback proxy</sub>
+      <img src="docs/evidence/swarm_2026-12-07/30-user-streaming-now.png" alt="mpv playing fullscreen via the loopback proxy" width="230"/><br/>
+      <sub><b>Streaming</b> — mpv fullscreen through the loopback proxy (no floating window)</sub>
     </td>
   </tr>
   <tr>
@@ -140,9 +141,12 @@ new in v1.2.0 and not shown here yet.
 - mpv is the preferred, tested HLS player and is tried first. When mpv is
   not installed, streaming falls back to the Android player chooser (VLC,
   Next Player, Kee Player, …); those players' proxy behavior can vary.
-- Playback setup: put PaheBatcher in a floating window, then open mpv and pick
-  an episode there. Keeping the app visible alongside the player lets the
-  proxy keep serving segments for the whole episode.
+- Playback setup: tap **Stream** on an episode, then switch to your player —
+  it can go fullscreen. The mediaPlayback keep-alive service keeps
+  PaheBatcher unfrozen in the background so the proxy keeps serving segments
+  for the whole episode (no floating/split window needed; device-verified on
+  the TECNO KL6). Use the banner's Stop button (or the notification's) to end
+  the stream.
 
 ### Library
 
@@ -185,7 +189,7 @@ duplicate files created by older builds; the new build will not add more.
 | Dart | 3.11+ |
 | Android | 7.0 (API 24) or newer |
 | ABI | arm64-v8a (current APK) |
-| Stream player | [mpv](https://play.google.com/store/apps/details?id=is.xyz.mpv) |
+| Stream player | [mpv](https://play.google.com/store/apps/details?id=is.xyz.mpv) (preferred; any HLS-capable player via the chooser fallback) |
 
 ### Build from source
 
@@ -215,15 +219,15 @@ human gate; the current project uses the existing debug signing config.
 2. On the detail page, tap the **SUB/DUB** chips to pick this series' audio
    (the chips show what the play page actually offers; the choice defaults
    to your Settings audio and does not change it).
-3. Tap **Download all (SUB)** for the season, or **Range** for selected
-   episodes. Individual episodes use the download icon on each row.
+3. Tap **Download all** (it follows your chip choice — SUB or DUB) for the
+   season, or **Range** for selected episodes. Individual episodes use the
+   download icon on each row.
 4. Open **Downloads** to watch progress. Use the menu for queue-wide actions;
    tap a series for per-episode control.
 5. Tap a completed episode to open it, or use **Stream** on the detail page to
-   open your player (mpv when installed, otherwise the Android chooser). For
-   streaming, first put PaheBatcher in a floating window, then switch to the
-   player and pick the episode there — the app stays beside the player
-   so the proxy can serve segments throughout playback.
+   open your player (mpv when installed, otherwise the Android chooser).
+   Watch fullscreen if you like — the keep-alive service keeps PaheBatcher
+   serving segments in the background, no floating window needed.
 
 ### Where files go
 
@@ -292,8 +296,9 @@ build and an IDE are open. Stop daemons when switching variants:
   Downloads if you want the folder clean.
 - **Android 15+ dataSync cap** limits foreground service runtime; queued work
   resumes when the app is foregrounded.
-- **Streaming** was device-verified to a 66-second playhead on the TECNO KL6;
-  a full episode/screen-off soak is still an open loop.
+- **Streaming** is device-verified playing fullscreen without a floating
+  window on the TECNO KL6 (proxy keeps serving in the background); a
+  screen-off soak is still an open loop.
 - **Dual-audio coverage** is verified on the test series, not the whole
   catalog.
 - **Changing the download location** requires an app restart (the engine is
@@ -310,7 +315,10 @@ build and an IDE are open. Stop daemons when switching variants:
 | Document | Description |
 | :--- | :--- |
 | [spec_flutter_pahebatcher.md](spec_flutter_pahebatcher.md) | Source of truth, with dated amendments |
-| [docs/V1_2_0_FIX_EVIDENCE.md](docs/V1_2_0_FIX_EVIDENCE.md) | Latest: ownership, stream recovery, watchlist check and UX evidence |
+| [docs/V1_2_5_FIX_EVIDENCE.md](docs/V1_2_5_FIX_EVIDENCE.md) | Latest release (1.2.5): verification, checksums |
+| [docs/SWARM_FIX_EVIDENCE_2026-12-07.md](docs/SWARM_FIX_EVIDENCE_2026-12-07.md) | 79-finding swarm audit fix round |
+| [docs/FEEDBACK_FIX_EVIDENCE_2026-12-07.md](docs/FEEDBACK_FIX_EVIDENCE_2026-12-07.md) | User-feedback fix round (nav bar, icon, DUB/SUB, players) |
+| [docs/V1_2_0_FIX_EVIDENCE.md](docs/V1_2_0_FIX_EVIDENCE.md) | 1.2.0: ownership, stream recovery, watchlist check and UX evidence |
 | [docs/V1_1_2_FIX_EVIDENCE.md](docs/V1_1_2_FIX_EVIDENCE.md) | Dedupe, auto-retry and search evidence |
 | [docs/V1_1_1_FIX_EVIDENCE.md](docs/V1_1_1_FIX_EVIDENCE.md) | 1.1.1 download/audio/stream evidence |
 | [docs/specs/watchlist_check_port.md](docs/specs/watchlist_check_port.md) | Approved watchlist Check now port spec |
