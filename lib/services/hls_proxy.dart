@@ -198,7 +198,15 @@ class HlsProxyServer {
     _nextId = 0;
     _resolving = null;
     if (server != null) {
-      await server.close(force: true);
+      // Fire-and-forget close (Stage-7/8 device finding, 2026-12-07): with
+      // mpv holding keep-alive connections, server.close(force:) was
+      // observed to never complete — awaiting it (even bounded) wedged
+      // stop(), leaked the old server + foreground service, and the proxy
+      // kept serving segments after Stop. The route maps above are already
+      // cleared, so the old socket serves nothing; start() binds a fresh
+      // server on a new ephemeral port regardless, and the OS reclaims the
+      // old socket with the process.
+      unawaited(server.close(force: true).catchError((Object _) => server));
     }
     if (keepAlive) {
       try {

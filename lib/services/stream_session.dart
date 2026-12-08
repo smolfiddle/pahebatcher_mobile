@@ -81,8 +81,14 @@ class StreamSession {
 
   Future<void> _stop() async {
     if (!isActive) return;
-    await proxy.stop();
-    _clearState();
+    try {
+      await proxy.stop();
+    } catch (_) {
+      // Teardown failures must not strand the UI in a streaming state
+      // (Stage-7 device finding, 2026-12-07).
+    } finally {
+      _clearState();
+    }
   }
 
   void _clearState() {

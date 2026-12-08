@@ -19,8 +19,12 @@ class ActiveStreamBanner extends ConsumerWidget {
         : 'Streaming: $title';
     return Material(
       color: Theme.of(context).colorScheme.primaryContainer,
+      // Top inset MUST be honored (Stage-7 device finding, 2026-12-07): the
+      // banner sits above the screens' AppBars at the very top of the shell
+      // Scaffold body, so top:false rendered it under the status bar — text
+      // colliding with clock/battery icons and the Stop button landing in
+      // the system-bar tap zone where taps are swallowed.
       child: SafeArea(
-        top: false,
         child: ListTile(
           dense: true,
           leading: const Icon(Icons.play_circle_outline),

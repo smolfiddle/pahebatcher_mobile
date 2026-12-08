@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 
 /// Native mediaPlayback foreground service that keeps the app process out of
@@ -18,18 +20,35 @@ class StreamKeepAlive {
 
   Future<void> start(String title) async {
     final trimmed = title.trim();
-    await _channel.invokeMethod<bool>('startStreamService', {
-      'title': trimmed.isEmpty ? 'episode' : trimmed,
-    });
+    try {
+      await _channel
+          .invokeMethod<bool>('startStreamService', {
+            'title': trimmed.isEmpty ? 'episode' : trimmed,
+          })
+          .timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      // Bounded like stop(): a wedged channel must not hang proxy start
+      // (and with it the session lock) forever.
+    }
   }
 
   Future<void> stop() async {
-    try {
-      await _channel.invokeMethod<bool>('stopStreamService');
-    } on PlatformException {
-      // Cleanup must never fail a stream teardown.
-    } on MissingPluginException {
-      // Non-Android test host.
+    // Bounded + one retry (Stage-7/8 device finding): if the first call
+    // wedges behind a busy platform thread, a second attempt after the
+    // first times out usually lands; either way teardown proceeds.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await _channel
+            .invokeMethod<bool>('stopStreamService')
+            .timeout(const Duration(seconds: 5));
+        return;
+      } on TimeoutException {
+        continue;
+      } on PlatformException {
+        return;
+      } on MissingPluginException {
+        return;
+      }
     }
   }
 }
