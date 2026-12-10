@@ -6,6 +6,7 @@ import '../../domain/models/download_series_group.dart';
 import '../../domain/models/download_task.dart';
 import '../../domain/title_key.dart';
 import '../providers/download_providers.dart';
+import '../providers/watched_providers.dart';
 import '../widgets/anime_poster.dart';
 import '../widgets/app_feedback.dart';
 import '../widgets/auto_retry_failed.dart';
@@ -48,6 +49,10 @@ class DownloadSeriesScreen extends ConsumerWidget {
         if (ep != 0) return ep;
         return a.audio.index.compareTo(b.audio.index);
       });
+    final watchedSet = ref.watch(watchedProvider);
+    final watchedCount = episodes
+        .where((t) => isWatchedEpisode(watchedSet, live.title, t.episodeNumber))
+        .length;
 
     return Scaffold(
       appBar: AppBar(
@@ -134,7 +139,7 @@ class DownloadSeriesScreen extends ConsumerWidget {
             case 0:
               return AutoRetryFailed(animeTitle: live.title);
             case 1:
-              return _Header(group: live);
+              return _Header(group: live, watchedCount: watchedCount);
             case 2:
               return Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -168,9 +173,10 @@ class DownloadSeriesScreen extends ConsumerWidget {
 enum _SeriesAction { pauseAll, resumeAll, retryFailed }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.group});
+  const _Header({required this.group, this.watchedCount = 0});
 
   final DownloadSeriesGroup group;
+  final int watchedCount;
 
   @override
   Widget build(BuildContext context) {
@@ -205,6 +211,7 @@ class _Header extends StatelessWidget {
                   [
                     if (group.completedCount > 0)
                       '${group.completedCount} done',
+                    if (watchedCount > 0) '$watchedCount watched',
                     if (group.activeCount > 0) '${group.activeCount} active',
                     if (group.pausedCount > 0) '${group.pausedCount} paused',
                     if (group.failedCount > 0) '${group.failedCount} failed',
@@ -258,12 +265,15 @@ class _EpisodeTile extends ConsumerWidget {
     final playablePath = task.state == TaskState.completed
         ? task.outputPath?.toString()
         : null;
+    final watched = ref.watch(
+      watchedEpisodeProvider(
+        watchedEpisodeKey(task.animeTitle, task.episodeNumber),
+      ),
+    );
 
     return ListTile(
       key: ValueKey('download-episode-${task.taskId}'),
-      onTap: playablePath == null
-          ? null
-          : () => playDownloadedFile(context, ref, playablePath),
+      onTap: playablePath == null ? null : () => _play(context, ref),
       leading: CircleAvatar(
         radius: 18,
         backgroundColor: task.state == TaskState.failed
@@ -283,6 +293,11 @@ class _EpisodeTile extends ConsumerWidget {
         '${task.audio.name.toUpperCase()}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        style: watched
+            ? theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              )
+            : null,
       ),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -290,7 +305,7 @@ class _EpisodeTile extends ConsumerWidget {
         children: [
           const SizedBox(height: 3),
           Text(
-            '${taskStateLabel(task.state)} · $detailLine',
+            '${taskStateLabel(task.state)}${watched ? ' · Watched' : ''} · $detailLine',
             style: theme.textTheme.bodySmall,
           ),
           if (progress != null &&
@@ -337,11 +352,22 @@ class _EpisodeTile extends ConsumerWidget {
         ],
       ),
       isThreeLine: task.lastError != null || progress != null,
-      trailing: _actions(context, ref),
+      trailing: _actions(context, ref, watched),
     );
   }
 
-  Widget? _actions(BuildContext context, WidgetRef ref) {
+  Future<void> _play(BuildContext context, WidgetRef ref) async {
+    final path = task.outputPath?.toString();
+    if (path == null) return;
+    final opened = await playDownloadedFile(context, ref, path);
+    if (opened) {
+      await ref
+          .read(watchedProvider.notifier)
+          .markWatchedQuietly(task.animeTitle, task.episodeNumber);
+    }
+  }
+
+  Widget? _actions(BuildContext context, WidgetRef ref, bool watched) {
     final primary = switch (task.state) {
       TaskState.paused => IconButton(
         tooltip: 'Resume',
@@ -356,9 +382,9 @@ class _EpisodeTile extends ConsumerWidget {
             _withRepository(context, ref, (r) => r.retryMany([task.taskId])),
       ),
       TaskState.completed => IconButton(
-        tooltip: 'Delete file',
-        icon: const Icon(Icons.delete_outline),
-        onPressed: () => _delete(context, ref),
+        tooltip: 'Play',
+        icon: const Icon(Icons.play_arrow),
+        onPressed: () => _play(context, ref),
       ),
       TaskState.cancelled => null,
       _ when task.isResumable => IconButton(
@@ -376,7 +402,32 @@ class _EpisodeTile extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        IconButton(
+          key: ValueKey('download-watched-${task.taskId}'),
+          tooltip: watched ? 'Mark unwatched' : 'Mark watched',
+          icon: Icon(watched ? Icons.visibility : Icons.visibility_outlined),
+          onPressed: () async {
+            try {
+              await ref
+                  .read(watchedProvider.notifier)
+                  .toggle(task.animeTitle, task.episodeNumber);
+            } on Object catch (error) {
+              if (context.mounted) {
+                showAppSnackBar(
+                  context,
+                  'Watched update failed: ${friendlyErrorMessage(error)}',
+                );
+              }
+            }
+          },
+        ),
         ?primary,
+        if (task.state == TaskState.completed)
+          IconButton(
+            tooltip: 'Delete file',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => _delete(context, ref),
+          ),
         if (canCancel)
           PopupMenuButton<String>(
             key: ValueKey('episode-menu-${task.taskId}'),

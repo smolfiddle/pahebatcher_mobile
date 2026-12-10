@@ -449,13 +449,18 @@ class WatchlistCheckService {
     );
   }
 
-  /// Clears history for one entry (Reset history).
+  /// Clears history for one entry (Reset history). Pending numbers are
+  /// cleared too (2026-12-10): surviving pending intent would re-record
+  /// completed episodes the user just reset at the next check.
   Future<void> resetHistory(WatchlistEntry entry) async {
     await _mutate(
       (current) => current
           .map(
             (candidate) => candidate.matches(entry.anime)
-                ? candidate.copyWith(downloadedEpisodeNumbers: const <int>{})
+                ? candidate.copyWith(
+                    downloadedEpisodeNumbers: const <int>{},
+                    pendingEpisodeNumbers: const <int>{},
+                  )
                 : candidate,
           )
           .toList(),

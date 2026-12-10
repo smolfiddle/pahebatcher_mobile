@@ -8,13 +8,15 @@ DownloadTask task({
   required TaskState state,
   int totalSegments = 0,
   int completedSegments = 0,
+  String? taskId,
+  int episodeNumber = 1,
 }) {
   final now = DateTime.utc(2026, 10, 19);
   return DownloadTask(
-    taskId: 't-${state.name}',
+    taskId: taskId ?? 't-${state.name}',
     animeSessionId: 'anime',
     animeTitle: 'Naruto',
-    episodeNumber: 1,
+    episodeNumber: episodeNumber,
     episodeSessionId: 'ep',
     playUrl: Uri.parse('https://animepahe.pw/play/anime/ep'),
     audio: AudioVariant.sub,
@@ -71,6 +73,29 @@ void main() {
     expect(settings.resolveAhead, 2);
     expect(settings.autoRetry, isFalse);
     expect(settings.keepTemp, isTrue);
+  });
+
+  // 2026-12-10 regression: restored completions must never re-notify on
+  // launch; only a live transition into completed may notify, exactly once.
+  test('newlyCompleted only reports live transitions, once', () {
+    final restored = task(state: TaskState.completed, taskId: 'old');
+    final known = <String>{restored.taskId}; // seeded from restore()
+    expect(newlyCompleted([restored], known), isEmpty);
+
+    final live = task(
+      state: TaskState.completed,
+      taskId: 'live',
+      episodeNumber: 2,
+    );
+    expect(newlyCompleted([restored, live], known), [live]);
+    // Same snapshot again: no repeat notification.
+    expect(newlyCompleted([restored, live], known), isEmpty);
+
+    // A task that leaves completed (retry) is forgotten, so its next
+    // completion notifies again.
+    final retrying = task(state: TaskState.downloading, taskId: 'live');
+    expect(newlyCompleted([restored, retrying], known), isEmpty);
+    expect(newlyCompleted([restored, live], known), [live]);
   });
 
   test('episodeDownloadKey is stable per rendition', () {

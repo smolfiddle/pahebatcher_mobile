@@ -303,9 +303,18 @@ void main() {
     expect(stored.single.pendingEpisodeNumbers, isEmpty);
   });
 
-  test('resetHistory clears downloaded numbers', () async {
+  test('resetHistory clears downloaded and pending numbers', () async {
+    stored = [
+      WatchlistEntry(
+        anime: anime(),
+        addedAt: DateTime(2026),
+        downloadedEpisodeNumbers: const {1},
+        pendingEpisodeNumbers: const {2},
+      ),
+    ];
     final service = buildService();
     await service.resetHistory(stored.single);
     expect(stored.single.downloadedEpisodeNumbers, isEmpty);
+    expect(stored.single.pendingEpisodeNumbers, isEmpty);
   });
 }

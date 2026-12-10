@@ -121,30 +121,26 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
   // foreground service. One owner only: this subscription.
   var serviceRunning = false;
   var lastNotificationText = '';
-  final completedIds = <String>{};
-  // Seed silently from the first snapshot (swarm C1-04): restored tasks
-  // are already completed history, and notifying for each of them flooded
-  // the shade on every launch. Only live transitions notify.
-  var completionSeeded = false;
+  // Restore BEFORE subscribing and seed from the restored state
+  // (2026-12-10): the C1-04 seeding flag ran on the pre-restore empty
+  // snapshot emitted synchronously by watchTasks(), so restore()'s
+  // emission then looked like live transitions and re-notified every
+  // historical completion on every launch. Only live transitions notify.
+  await repository.restore();
+  final completedIds = <String>{
+    for (final task in repository.tasks)
+      if (task.state == TaskState.completed) task.taskId,
+  };
   final subscription = repository.watchTasks().listen((tasks) {
-    final seeding = !completionSeeded;
-    completionSeeded = true;
-    for (final task in tasks) {
-      if (task.state == TaskState.completed) {
-        if (seeding) {
-          completedIds.add(task.taskId);
-        } else if (completedIds.add(task.taskId)) {
-          unawaited(
-            DownloadNotificationService.showCompletion(
-              'Download complete',
-              'E${task.episodeNumber.toString().padLeft(3, '0')} '
-                  '${task.animeTitle}',
-            ),
-          );
-        }
-      } else {
-        completedIds.remove(task.taskId);
-      }
+    for (final task in newlyCompleted(tasks, completedIds)) {
+      unawaited(
+        DownloadNotificationService.showCompletion(
+          'Download complete',
+          'E${task.episodeNumber.toString().padLeft(3, '0')} '
+              '${task.animeTitle}',
+          taskId: task.taskId,
+        ),
+      );
     }
     final runnable = tasks.any((task) => task.isRunnable);
     final text = DownloadNotificationService.describe(tasks);
@@ -179,9 +175,29 @@ final downloadRepositoryProvider = FutureProvider<DownloadRepository>((
     unawaited(repository.dispose());
   });
 
-  await repository.restore();
   return repository;
 });
+
+/// Tasks in [tasks] that newly completed since the last call, updating
+/// [knownCompletedIds] to exactly the completed set in [tasks]. Callers
+/// seed [knownCompletedIds] from restored state so historical completions
+/// never notify; only live queued/active → completed transitions do.
+List<DownloadTask> newlyCompleted(
+  List<DownloadTask> tasks,
+  Set<String> knownCompletedIds,
+) {
+  final fresh = <DownloadTask>[];
+  final present = <String>{};
+  for (final task in tasks) {
+    if (task.state != TaskState.completed) continue;
+    present.add(task.taskId);
+    if (!knownCompletedIds.contains(task.taskId)) fresh.add(task);
+  }
+  knownCompletedIds
+    ..removeWhere((id) => !present.contains(id))
+    ..addAll(present);
+  return fresh;
+}
 
 final downloadsProvider = StreamProvider<List<DownloadTask>>((ref) async* {
   final repository = await ref.watch(downloadRepositoryProvider.future);

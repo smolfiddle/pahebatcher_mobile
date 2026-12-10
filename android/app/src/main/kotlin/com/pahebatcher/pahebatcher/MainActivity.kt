@@ -3,6 +3,7 @@ package com.pahebatcher.pahebatcher
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.ContentUris
@@ -62,6 +63,7 @@ class MainActivity : FlutterActivity() {
                     "showCompletion" -> showCompletion(
                         call.argument<String>("title"),
                         call.argument<String>("body"),
+                        call.argument<String>("taskId"),
                         result,
                     )
                     else -> result.notImplemented()
@@ -105,10 +107,20 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    /** Standalone dismissible completion notification (FR-10.3). */
+    /**
+     * Standalone dismissible completion notification (FR-10.3).
+     *
+     * 2026-12-10: one stable notification ID (re-posts replace the previous
+     * completion instead of piling up), a 30 s timeout so it cannot linger
+     * in the shade, a content intent that opens the app (the entry is then
+     * auto-cancelled), and a v2 LOW-importance channel so completions no
+     * longer heads-up over the foreground app. [taskId] is accepted for
+     * traceability; identity is intentionally the single slot.
+     */
     private fun showCompletion(
         title: String?,
         body: String?,
+        taskId: String?,
         result: MethodChannel.Result,
     ) {
         try {
@@ -122,19 +134,31 @@ class MainActivity : FlutterActivity() {
             val manager = getSystemService(NotificationManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(
-                    "pahebatcher_completions",
+                    "pahebatcher_completions_v2",
                     "Completed downloads",
-                    NotificationManager.IMPORTANCE_DEFAULT,
+                    NotificationManager.IMPORTANCE_LOW,
                 )
                 manager.createNotificationChannel(channel)
             }
-            val notification = NotificationCompat.Builder(this, "pahebatcher_completions")
+            val openApp = PendingIntent.getActivity(
+                this,
+                COMPLETION_NOTIFICATION_ID,
+                Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(this, "pahebatcher_completions_v2")
                 .setSmallIcon(R.drawable.ic_stat_download)
                 .setContentTitle(title ?: "Download complete")
                 .setContentText(body ?: "Episode saved")
                 .setAutoCancel(true)
+                .setContentIntent(openApp)
+                .setTimeoutAfter(COMPLETION_TIMEOUT_MS)
                 .build()
-            manager.notify(System.currentTimeMillis().toInt(), notification)
+            manager.notify(COMPLETION_NOTIFICATION_ID, notification)
             result.success(true)
         } catch (error: Exception) {
             result.error("notification_failed", error.message, null)
@@ -585,5 +609,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val STORAGE_REQUEST = 41
+        private const val COMPLETION_NOTIFICATION_ID = 88001
+        private const val COMPLETION_TIMEOUT_MS = 30_000L
     }
 }

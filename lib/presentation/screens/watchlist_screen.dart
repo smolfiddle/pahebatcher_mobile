@@ -231,7 +231,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen> {
                   : 'Watchlist is empty',
               message: state.hasError
                   ? 'The saved watchlist could not be loaded.'
-                  : 'Long press a series, or open it and tap the bookmark.',
+                  : 'Open a series from Search and tap the bookmark to save it here.',
             )
           : ListView.separated(
               padding: const EdgeInsets.symmetric(vertical: 8),

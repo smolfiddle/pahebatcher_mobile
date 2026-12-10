@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../domain/models/download_task.dart';
 import '../providers/download_providers.dart';
 import '../screens/downloads_screen.dart';
 import '../screens/search_screen.dart';
@@ -46,6 +47,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    // Failed downloads need attention from any tab (2026-12-10 QoL).
+    final failedCount =
+        (ref.watch(downloadsProvider).valueOrNull ?? const <DownloadTask>[])
+            .where((task) => task.state == TaskState.failed)
+            .length;
     return Scaffold(
       body: Column(
         children: [
@@ -58,23 +64,31 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: _onTabSelected,
-        destinations: const [
-          NavigationDestination(
+        destinations: [
+          const NavigationDestination(
             icon: Icon(Icons.search_outlined),
             selectedIcon: Icon(Icons.search),
             label: 'Search',
           ),
           NavigationDestination(
-            icon: Icon(Icons.download_outlined),
-            selectedIcon: Icon(Icons.download),
+            icon: Badge(
+              isLabelVisible: failedCount > 0,
+              label: Text('$failedCount'),
+              child: const Icon(Icons.download_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: failedCount > 0,
+              label: Text('$failedCount'),
+              child: const Icon(Icons.download),
+            ),
             label: 'Downloads',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.bookmark_outline),
             selectedIcon: Icon(Icons.bookmark),
             label: 'Watchlist',
           ),
-          NavigationDestination(
+          const NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             selectedIcon: Icon(Icons.settings),
             label: 'Settings',

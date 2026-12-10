@@ -4,6 +4,18 @@ The specification file `spec_flutter_pahebatcher.md` is the source of truth.
 Read it before any implementation work. If reality contradicts it, stop and
 ask; spec amendments are deliberate and attributed, never silent.
 
+The 2026-12-10 round (author: smolfiddle) fixed the "Download complete"
+notification re-firing on every launch (restore-before-seed ordering in
+`download_providers.dart`; stable-ID, 30 s-timeout, tap-to-open native
+notification), added persisted watched-episode markers across both episode
+lists (auto-mark on successful play/stream open, manual + bulk toggles;
+spec 6.4 FR-4.5 / 6.10 amendments), a visible Play button and failed-count
+nav badge, and the `resetHistory` pending-clear fix. Evidence:
+`docs/WATCHED_NOTIFICATION_EVIDENCE_2026-12-10.md` (analyze clean, 223 tests
+green, debug APK built with Gradle killed after compile). Device
+verification remains open; network/state swarm remainders are recorded in
+the evidence doc.
+
 Current stage: P3.6 (download reliability) + P5 (watchlist relinking,
 downloads UX) + P6 hardening (audit fixes) + P6.5 optimization round
 (2026-10-31, `docs/P6_5_EVIDENCE.md`) implemented. P5 reconciliation is

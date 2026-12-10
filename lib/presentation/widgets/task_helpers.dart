@@ -25,7 +25,10 @@ String taskStateLabel(TaskState state) {
   }
 }
 
-Future<void> playDownloadedFile(
+/// Opens a downloaded file in the external player. Returns whether the
+/// player actually opened, so callers can auto-mark the episode watched
+/// on success (2026-12-10) — a failed open marks nothing.
+Future<bool> playDownloadedFile(
   BuildContext context,
   WidgetRef ref,
   String path,
@@ -37,4 +40,5 @@ Future<void> playDownloadedFile(
       SnackBar(content: Text('Player: ${result.message ?? 'unavailable'}')),
     );
   }
+  return result.ok;
 }

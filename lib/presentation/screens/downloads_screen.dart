@@ -251,7 +251,9 @@ class _QueueSummary extends StatelessWidget {
                   Expanded(
                     child: Text(
                       active > 0
-                          ? '$active active · $paused paused'
+                          ? (paused > 0
+                                ? '$active active · $paused paused'
+                                : '$active active')
                           : paused > 0
                           ? '$paused paused'
                           : failed > 0

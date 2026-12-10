@@ -415,6 +415,20 @@ release feed can list the same episode once per audio session, so the list SHALL
 show one row per episode and expose audio choice through the header chips and
 the episode action sheet.
 
+**Amendment 2026-12-10 (smolfiddle, user-feedback round).** FR-4.5: episodes
+SHALL carry a persisted watched marker, independent of the FR-4.4 downloaded
+badge. Identity is the normalized series title plus episode number
+(audio/edition/session independent, so marks survive session rotation and
+apply across SUB/DUB). The marker SHALL show in every episode list (anime
+detail and the downloads series page), SHALL be toggleable manually per
+episode (episode action sheet, downloads-series eye toggle, and select-mode
+bulk toggle on the detail screen), and SHALL be set automatically when a
+downloaded episode or a stream successfully opens in the external player
+("started playing" semantics — the external player exposes no finish signal,
+and the manual toggle reverses an accidental mark). A failed player open
+SHALL NOT mark. Watched state is a presentation convenience only: it SHALL
+NOT affect watchlist-check planning, which keeps its own downloaded-history.
+
 #### 6.5 Download Orchestration
 
 | ID     | Requirement                                                                                                               |
@@ -531,6 +545,15 @@ a deliberate downstream parity port, not tracker integration.
 | FR-10.2 | The notification SHALL include pause/resume/cancel actions where feasible.           |
 | FR-10.3 | Completion of a task SHALL produce a separate dismissible notification.              |
 | FR-10.4 | The notification icon SHALL be a monochrome silhouette of the brand logo.            |
+
+**Amendment 2026-12-10 (smolfiddle, user-feedback round).** FR-10.3
+notifications SHALL fire only for completions that occur during the current
+process lifetime: restored completed tasks are seeded silently at startup
+(restore runs before the completion listener subscribes) and SHALL NOT
+re-notify on launch. The completion notification SHALL use one stable
+notification ID (a new completion replaces the previous shade entry), a
+30-second timeout, a content intent that opens the app, and a
+low-importance channel so it never heads-up over the foreground app.
 
 #### 6.11 Export
 

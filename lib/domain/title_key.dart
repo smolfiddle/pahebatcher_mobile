@@ -20,3 +20,17 @@ String normalizeTitleKey(String title) {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 }
+
+/// Identity of one watched episode (2026-12-10): normalized series title +
+/// episode number. Deliberately audio/edition/session independent — sessions
+/// rotate on re-upload and "watched E5" is true regardless of SUB/DUB, the
+/// same audio-agnostic choice as watchlist downloaded-history. `|` cannot
+/// appear in a normalized title key, so it is a safe separator.
+String watchedEpisodeKey(String title, int episodeNumber) {
+  final series = normalizeTitleKey(title);
+  return '${series.isEmpty ? 'unknown' : series}|$episodeNumber';
+}
+
+/// Whether [title] episode [episodeNumber] is in a watched-key set.
+bool isWatchedEpisode(Set<String> watched, String title, int episodeNumber) =>
+    watched.contains(watchedEpisodeKey(title, episodeNumber));

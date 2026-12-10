@@ -65,11 +65,18 @@ class DownloadNotificationService {
   static const MethodChannel _channel = MethodChannel('pahebatcher/player');
 
   /// Shows a standalone dismissible completion notification (FR-10.3).
-  static Future<void> showCompletion(String title, String body) async {
+  /// [taskId] gives the native side a stable per-episode identity so a
+  /// re-post replaces instead of piling up distinct shade entries.
+  static Future<void> showCompletion(
+    String title,
+    String body, {
+    String? taskId,
+  }) async {
     try {
       await _channel.invokeMethod<bool>('showCompletion', {
         'title': title,
         'body': body,
+        'taskId': taskId,
       });
     } on PlatformException {
       // Notification is best-effort; the download itself already succeeded.
