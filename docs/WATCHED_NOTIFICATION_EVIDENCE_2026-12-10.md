@@ -82,8 +82,14 @@ round's user-visible changes.
 
 ## Open loops
 
-- No device/emulator pass this round (Stage 7 still open): the shade
-  behaviour, watched auto-mark end-to-end (real external player), and the
-  nav badge need an on-device check on Android 12+ hardware.
+- Stage 7 device pass DONE 2026-12-10 on TECNO KL6 (same day, follow-up):
+  `docs/evidence/watched_2026-12-10/TEST_NOTES.md` — all new features
+  verified on-device (0 completion posts across 3 cold launches with 9
+  restored completions; watched manual/auto/bulk/cross-surface flows;
+  search/detail/watchlist/settings/refresh regression pass; no crashes).
+  One pre-existing defect reproduced and recorded there: the in-app
+  stream banner Stop button is ineffective and banner state can go
+  stale (notification Stop works; no stream files changed in this
+  round). Stage-8 fix pending for that finding.
 - Debug APK only; release is a human-gated Stage 9 with signing.
 - Committed locally only; not pushed (push is a human gate).

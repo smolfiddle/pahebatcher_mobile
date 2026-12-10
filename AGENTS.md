@@ -12,9 +12,12 @@ lists (auto-mark on successful play/stream open, manual + bulk toggles;
 spec 6.4 FR-4.5 / 6.10 amendments), a visible Play button and failed-count
 nav badge, and the `resetHistory` pending-clear fix. Evidence:
 `docs/WATCHED_NOTIFICATION_EVIDENCE_2026-12-10.md` (analyze clean, 223 tests
-green, debug APK built with Gradle killed after compile). Device
-verification remains open; network/state swarm remainders are recorded in
-the evidence doc.
+green, debug APK built with Gradle killed after compile). Stage-7 device
+pass done 2026-12-10 on TECNO KL6 (`docs/evidence/watched_2026-12-10/TEST_NOTES.md`):
+all new features verified on-device, no crashes; one pre-existing defect
+reproduced — stream banner Stop ineffective / stale banner state
+(notification Stop works), Stage-8 fix pending. Network/state swarm
+remainders are recorded in the evidence doc.
 
 Current stage: P3.6 (download reliability) + P5 (watchlist relinking,
 downloads UX) + P6 hardening (audit fixes) + P6.5 optimization round
