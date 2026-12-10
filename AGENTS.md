@@ -21,7 +21,13 @@ revised watched to indicator-only (row tint set by play/stream, no manual
 toggles — AniList owns tracking; spec FR-4.5 superseding amendment),
 verified on-device (`docs/evidence/indicator_2026-12-10/TEST_NOTES.md`).
 Network/state swarm
-remainders are recorded in the evidence doc.
+remainders are recorded in the evidence doc. Released 2026-12-10 as
+v1.2.6 (bump commit 1bcf9db, gh account/identity smolfiddle): standard
+4-asset manual packaging (arm64 release + debug APKs with .sha256
+sidecars, Android Debug cert matching v1.2.5), CI run 48531495075 green,
+checksums re-verified by re-download. The release APK itself was not
+re-installed on hardware (phone disconnected); the identical-code debug
+build was device-verified above.
 
 Current stage: P3.6 (download reliability) + P5 (watchlist relinking,
 downloads UX) + P6 hardening (audit fixes) + P6.5 optimization round
