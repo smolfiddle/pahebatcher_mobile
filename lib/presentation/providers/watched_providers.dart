@@ -24,19 +24,11 @@ class WatchedController extends StateNotifier<Set<String>> {
   bool isWatched(String title, int episodeNumber) =>
       isWatchedEpisode(state, title, episodeNumber);
 
-  /// Manual toggle. Surfaced failures roll back because state is only set
-  /// from the persisted return value.
-  Future<bool> setWatched(String title, int episodeNumber, bool watched) async {
-    final saved = await _repository.setWatched(title, episodeNumber, watched);
-    if (mounted) state = saved;
-    return isWatchedEpisode(saved, title, episodeNumber);
-  }
-
-  Future<bool> toggle(String title, int episodeNumber) =>
-      setWatched(title, episodeNumber, !isWatched(title, episodeNumber));
-
-  /// Auto-mark after playback actually started. Never throws into the
-  /// playback path: a persistence failure is log-only there.
+  /// Marks an episode watched after playback actually started
+  /// (indicator-only since the 2026-12-10 owner revision: no manual
+  /// toggle anywhere — AniList is the deliberate tracking surface).
+  /// Never throws into the playback path: a persistence failure is
+  /// log-only there.
   Future<void> markWatchedQuietly(String title, int episodeNumber) async {
     try {
       final saved = await _repository.markWatched(title, episodeNumber);
@@ -44,19 +36,6 @@ class WatchedController extends StateNotifier<Set<String>> {
     } catch (_) {
       // Convenience only; playback already succeeded.
     }
-  }
-
-  Future<void> setWatchedMany(
-    String title,
-    Iterable<int> episodeNumbers,
-    bool watched,
-  ) async {
-    final saved = await _repository.setWatchedMany(
-      title,
-      episodeNumbers,
-      watched,
-    );
-    if (mounted) state = saved;
   }
 
   /// How many of [episodeNumbers] are watched for [title].

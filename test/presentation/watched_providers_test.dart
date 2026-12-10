@@ -10,7 +10,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('controller toggles, auto-marks and unmarks episodes', () async {
+  // Indicator-only since the 2026-12-10 owner revision: the controller
+  // exposes no manual toggle; marks arrive via markWatchedQuietly after
+  // playback starts.
+  test('controller auto-marks and counts watched episodes', () async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     final controller = container.read(watchedProvider.notifier);
@@ -18,15 +21,11 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(controller.isWatched('Naruto', 1), isFalse);
-    expect(await controller.toggle('Naruto', 1), isTrue);
+    await controller.markWatchedQuietly('Naruto', 1);
     expect(controller.isWatched('Naruto', 1), isTrue);
-    expect(await controller.toggle('Naruto', 1), isFalse);
 
     await controller.markWatchedQuietly('Naruto', 2);
-    expect(controller.isWatched('Naruto', 2), isTrue);
-    expect(controller.watchedCount('Naruto', [1, 2, 3]), 1);
-
-    await controller.setWatchedMany('Naruto', [2, 3], true);
     expect(controller.watchedCount('Naruto', [1, 2, 3]), 2);
+    expect(controller.watchedCount('One Piece', [1, 2, 3]), 0);
   });
 }

@@ -271,19 +271,28 @@ class _EpisodeTile extends ConsumerWidget {
       ),
     );
 
+    // Watched is an indicator only (2026-12-10 owner revision): row tint +
+    // inverted badge, set solely by playing/streaming — no manual toggle.
     return ListTile(
       key: ValueKey('download-episode-${task.taskId}'),
+      tileColor: watched
+          ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
+          : null,
       onTap: playablePath == null ? null : () => _play(context, ref),
       leading: CircleAvatar(
         radius: 18,
         backgroundColor: task.state == TaskState.failed
             ? theme.colorScheme.errorContainer
+            : watched
+            ? theme.colorScheme.primary
             : theme.colorScheme.primaryContainer,
         child: Text(
           '${task.episodeNumber}',
           style: theme.textTheme.labelMedium?.copyWith(
             color: task.state == TaskState.failed
                 ? theme.colorScheme.onErrorContainer
+                : watched
+                ? theme.colorScheme.onPrimary
                 : theme.colorScheme.onPrimaryContainer,
           ),
         ),
@@ -293,11 +302,6 @@ class _EpisodeTile extends ConsumerWidget {
         '${task.audio.name.toUpperCase()}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: watched
-            ? theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              )
-            : null,
       ),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -352,7 +356,7 @@ class _EpisodeTile extends ConsumerWidget {
         ],
       ),
       isThreeLine: task.lastError != null || progress != null,
-      trailing: _actions(context, ref, watched),
+      trailing: _actions(context, ref),
     );
   }
 
@@ -367,7 +371,7 @@ class _EpisodeTile extends ConsumerWidget {
     }
   }
 
-  Widget? _actions(BuildContext context, WidgetRef ref, bool watched) {
+  Widget? _actions(BuildContext context, WidgetRef ref) {
     final primary = switch (task.state) {
       TaskState.paused => IconButton(
         tooltip: 'Resume',
@@ -402,25 +406,6 @@ class _EpisodeTile extends ConsumerWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          key: ValueKey('download-watched-${task.taskId}'),
-          tooltip: watched ? 'Mark unwatched' : 'Mark watched',
-          icon: Icon(watched ? Icons.visibility : Icons.visibility_outlined),
-          onPressed: () async {
-            try {
-              await ref
-                  .read(watchedProvider.notifier)
-                  .toggle(task.animeTitle, task.episodeNumber);
-            } on Object catch (error) {
-              if (context.mounted) {
-                showAppSnackBar(
-                  context,
-                  'Watched update failed: ${friendlyErrorMessage(error)}',
-                );
-              }
-            }
-          },
-        ),
         ?primary,
         if (task.state == TaskState.completed)
           IconButton(

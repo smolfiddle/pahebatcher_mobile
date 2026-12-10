@@ -16,7 +16,11 @@ green, debug APK built with Gradle killed after compile). Stage-7 device
 pass done 2026-12-10 on TECNO KL6 (`docs/evidence/watched_2026-12-10/TEST_NOTES.md`):
 all new features verified on-device, no crashes; one pre-existing defect
 reproduced — stream banner Stop ineffective / stale banner state
-(notification Stop works), Stage-8 fix pending. Network/state swarm
+(notification Stop works), Stage-8 fix pending. Later same day the owner
+revised watched to indicator-only (row tint set by play/stream, no manual
+toggles — AniList owns tracking; spec FR-4.5 superseding amendment),
+verified on-device (`docs/evidence/indicator_2026-12-10/TEST_NOTES.md`).
+Network/state swarm
 remainders are recorded in the evidence doc.
 
 Current stage: P3.6 (download reliability) + P5 (watchlist relinking,

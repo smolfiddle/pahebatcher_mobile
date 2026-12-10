@@ -429,6 +429,17 @@ and the manual toggle reverses an accidental mark). A failed player open
 SHALL NOT mark. Watched state is a presentation convenience only: it SHALL
 NOT affect watchlist-check planning, which keeps its own downloaded-history.
 
+**Amendment 2026-12-10 (smolfiddle, later same day; supersedes the manual-
+toggle sentences of FR-4.5 above).** Watched SHALL be an indicator only, not
+a user-toggled state: there is no manual mark/unmark control anywhere
+(episode sheet, downloads eye toggle, and select-mode bulk toggle are
+removed — AniList remains the owner's deliberate tracking surface). The
+marker SHALL render as a tinted episode row (primary-container row color
+with an inverted episode-number badge, plus the `Watched` subtitle word so
+it is never color-only). Marks SHALL be set solely when the user actually
+plays a downloaded episode or streams one (successful external-player
+open, as before).
+
 #### 6.5 Download Orchestration
 
 | ID     | Requirement                                                                                                               |

@@ -98,48 +98,6 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
     });
   }
 
-  /// Bulk watched toggle for select mode (2026-12-10): marks every selected
-  /// episode watched, or unwatched when all selected already are.
-  Future<void> _toggleSelectedWatched() async {
-    final state = _readState();
-    final numbers = state.visibleReleases
-        .where((release) => _selected.contains(release.sessionId))
-        .map((release) => release.number)
-        .toSet()
-        .toList();
-    if (numbers.isEmpty) return;
-    final controller = ref.read(watchedProvider.notifier);
-    final allWatched = numbers.every(
-      (n) => controller.isWatched(widget.anime.title, n),
-    );
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await controller.setWatchedMany(widget.anime.title, numbers, !allWatched);
-      _clearSelection();
-      if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              allWatched
-                  ? 'Marked ${numbers.length} unwatched'
-                  : 'Marked ${numbers.length} watched',
-            ),
-          ),
-        );
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              'Watched update failed: ${friendlyErrorMessage(error)}',
-            ),
-          ),
-        );
-      }
-    }
-  }
-
   Future<void> _queueSelected() async {
     final state = _readState();
     final detail = state.detail;
@@ -253,19 +211,13 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
           _selecting ? '${_selected.length} selected' : widget.anime.title,
         ),
         actions: [
-          if (_selecting) ...[
-            IconButton(
-              key: const ValueKey('mark-selected-watched'),
-              tooltip: 'Mark selected watched/unwatched',
-              icon: const Icon(Icons.visibility_outlined),
-              onPressed: _selected.isEmpty ? null : _toggleSelectedWatched,
-            ),
+          if (_selecting)
             IconButton(
               tooltip: 'Download selected',
               icon: const Icon(Icons.download),
               onPressed: _selected.isEmpty ? null : _queueSelected,
-            ),
-          ] else ...[
+            )
+          else ...[
             // Visible select-mode entry (swarm D3-07): selection was
             // long-press-only and undiscoverable.
             IconButton(
@@ -889,23 +841,33 @@ class _ReleaseTile extends ConsumerWidget {
       if (task != null) taskStateLabel(task.state),
     ].join(' \u00b7 ');
 
+    // Watched is an indicator only (2026-12-10 owner revision): the row
+    // tints primary-container and the number badge inverts. Toggled
+    // nowhere — marks come solely from actually playing/streaming, and
+    // AniList remains the deliberate tracking surface.
     return ListTile(
       key: ValueKey('release-${release.sessionId}'),
+      tileColor: watched
+          ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
+          : null,
       selected: selected,
       onLongPress: onToggle,
       onTap: selecting
           ? onToggle
-          : () =>
-                _showEpisodeActions(context, ref, playablePath, task, watched),
+          : () => _showEpisodeActions(context, ref, playablePath, task),
       leading: selecting
           ? Checkbox(value: selected, onChanged: (_) => onToggle())
           : CircleAvatar(
               radius: 18,
-              backgroundColor: theme.colorScheme.primaryContainer,
+              backgroundColor: watched
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.primaryContainer,
               child: Text(
                 '${release.number}',
                 style: theme.textTheme.labelMedium?.copyWith(
-                  color: theme.colorScheme.onPrimaryContainer,
+                  color: watched
+                      ? theme.colorScheme.onPrimary
+                      : theme.colorScheme.onPrimaryContainer,
                 ),
               ),
             ),
@@ -913,11 +875,6 @@ class _ReleaseTile extends ConsumerWidget {
         release.title ?? 'Episode ${release.number}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: watched
-            ? theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              )
-            : null,
       ),
       subtitle: subtitle.isEmpty ? null : Text(subtitle),
       trailing: _DownloadAction(
@@ -927,7 +884,7 @@ class _ReleaseTile extends ConsumerWidget {
         preferredAudio: preferredAudio,
         seriesAvailable: seriesAvailable,
         onCompletedTap: () =>
-            _showEpisodeActions(context, ref, playablePath, task, watched),
+            _showEpisodeActions(context, ref, playablePath, task),
       ),
     );
   }
@@ -937,7 +894,6 @@ class _ReleaseTile extends ConsumerWidget {
     WidgetRef ref,
     String? playablePath,
     DownloadTask? task,
-    bool watched,
   ) async {
     final state = task?.state;
     final action = await showModalBottomSheet<_EpisodeAction>(
@@ -962,13 +918,6 @@ class _ReleaseTile extends ConsumerWidget {
               subtitle: const Text('Open in your video player'),
               onTap: () =>
                   Navigator.of(sheetContext).pop(_EpisodeAction.stream),
-            ),
-            ListTile(
-              key: const ValueKey('episode-watched-toggle'),
-              leading: Icon(watched ? Icons.visibility_off : Icons.visibility),
-              title: Text(watched ? 'Mark unwatched' : 'Mark watched'),
-              onTap: () =>
-                  Navigator.of(sheetContext).pop(_EpisodeAction.watchedToggle),
             ),
             // State-aware download actions (defect D-18): never offer a
             // duplicate download for a completed or active episode.
@@ -1010,22 +959,6 @@ class _ReleaseTile extends ConsumerWidget {
     );
     if (!context.mounted) return;
     switch (action) {
-      case _EpisodeAction.watchedToggle:
-        try {
-          await ref
-              .read(watchedProvider.notifier)
-              .toggle(anime.title, release.number);
-        } on Object catch (error) {
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Watched update failed: ${friendlyErrorMessage(error)}',
-                ),
-              ),
-            );
-          }
-        }
       case _EpisodeAction.play:
         if (playablePath != null) {
           final opened = await playDownloadedFile(context, ref, playablePath);
@@ -1140,7 +1073,7 @@ class _ReleaseTile extends ConsumerWidget {
   }
 }
 
-enum _EpisodeAction { play, stream, download, resume, pause, watchedToggle }
+enum _EpisodeAction { play, stream, download, resume, pause }
 
 /// Truthful batch message (defect D-18): queued / already present /
 /// reactivated counts instead of a bare task-ID total.

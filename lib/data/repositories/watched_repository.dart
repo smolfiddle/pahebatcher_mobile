@@ -7,11 +7,12 @@ import '../../domain/title_key.dart';
 /// `"<normalized title>|<episode>"`, see [watchedEpisodeKey].
 ///
 /// Mirrors [RecentSearchRepository]: SharedPreferences string list, writes
-/// serialized through one chain so rapid play/manual toggles can never lose
-/// each other (load→write races), and failures reload instead of claiming a
-/// save that never landed. Watched state is a convenience marker: a failed
-/// auto-mark must never block playback, so callers may swallow errors here
-/// and only surface manual-toggle failures in the UI.
+/// serialized through one chain so rapid successive auto-marks can never
+/// lose each other (load→write races), and failures reload instead of
+/// claiming a save that never landed. Watched state is an indicator only
+/// (2026-12-10 owner revision: no manual toggle — AniList is the tracking
+/// surface): a failed auto-mark must never block playback, so callers
+/// swallow errors here.
 class WatchedRepository {
   WatchedRepository();
 
