@@ -184,23 +184,21 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
             );
           }
           final groups = groupDownloadsBySeries(tasks);
-          return RefreshIndicator(
-            onRefresh: () => _validate(force: true),
-            child: ListView.separated(
-              padding: const EdgeInsets.only(bottom: 24),
-              itemCount: groups.length + 1,
-              separatorBuilder: (context, index) => index == 0
-                  ? const SizedBox.shrink()
-                  : const Divider(height: 1),
-              itemBuilder: (context, index) {
-                if (index == 0) return _QueueSummary(tasks: tasks);
-                final group = groups[index - 1];
-                return _SeriesRow(
-                  group: group,
-                  onDelete: () => _deleteSeries(group),
-                );
-              },
-            ),
+          // Single refresh affordance (2026-12-10 debloat): the AppBar
+          // refresh button above; pull-to-refresh was a duplicate.
+          return ListView.separated(
+            padding: const EdgeInsets.only(bottom: 24),
+            itemCount: groups.length + 1,
+            separatorBuilder: (context, index) =>
+                index == 0 ? const SizedBox.shrink() : const Divider(height: 1),
+            itemBuilder: (context, index) {
+              if (index == 0) return _QueueSummary(tasks: tasks);
+              final group = groups[index - 1];
+              return _SeriesRow(
+                group: group,
+                onDelete: () => _deleteSeries(group),
+              );
+            },
           );
         },
       ),

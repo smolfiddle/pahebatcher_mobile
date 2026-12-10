@@ -26,20 +26,6 @@ DownloadSettings settingsFromConfig(AppConfig config) => DownloadSettings(
   keepTemp: config.keepTemp,
 );
 
-/// Badge/lookup key for one episode rendition (FR-4.4).
-/// Delegates to [DownloadTask.buildDedupeKey] for a single source of truth.
-String episodeDownloadKey(
-  String animeSessionId,
-  int episodeNumber,
-  AudioVariant audio, {
-  String? edition,
-}) => DownloadTask.buildDedupeKey(
-  animeSessionId,
-  episodeNumber,
-  audio,
-  edition: edition,
-);
-
 /// Library-identity key for badge lookup (swarm C1-16): session IDs rotate,
 /// so the presentation index must key by the same identity the repository
 /// dedupes on, or completed badges vanish after rotation.

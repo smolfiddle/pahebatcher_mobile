@@ -15,18 +15,6 @@ class WatchlistCheckSettings {
     this.autoRetry = true,
   });
 
-  factory WatchlistCheckSettings.fromConfig(AppConfig config) {
-    return WatchlistCheckSettings(
-      autoDownload: false,
-      quality: config.quality,
-      audio: config.audio,
-      maxParallel: config.maxParallel,
-      hlsWorkers: config.hlsWorkers,
-      keepTemp: config.keepTemp,
-      autoRetry: config.autoRetry,
-    );
-  }
-
   final bool autoDownload;
   final VideoQuality quality;
   final AudioVariant audio;

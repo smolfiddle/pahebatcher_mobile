@@ -6,7 +6,6 @@ import '../../domain/models/anime.dart';
 import '../providers/search_providers.dart';
 import '../providers/watchlist_providers.dart';
 import '../widgets/anime_poster.dart';
-import '../widgets/app_logo.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/error_view.dart';
 import 'anime_detail_screen.dart';
@@ -164,25 +163,6 @@ class _RecentSearches extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: 28),
-        const Opacity(
-          opacity: 0.85,
-          child: AppLogo(height: 96, semanticLabel: 'PaheBatcher'),
-        ),
-        const SizedBox(height: 20),
-        Text(
-          'Search AnimePahe',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.titleLarge,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Type a title to find a series, then open it to browse episodes.',
-          textAlign: TextAlign.center,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
       ],
     );
   }
@@ -246,7 +226,6 @@ class _AnimeCard extends ConsumerWidget {
           builder: (context) => AnimeDetailScreen(anime: anime),
         ),
       ),
-      onLongPress: () => _toggleWatchlist(context, ref),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

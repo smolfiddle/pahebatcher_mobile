@@ -126,7 +126,6 @@ class WatchlistCheckService {
   final Duration staleThreshold;
 
   bool _running = false;
-  bool get isRunning => _running;
 
   /// Checks a set of entries sequentially and returns an aggregate summary.
   Future<WatchlistCheckSummary> check(

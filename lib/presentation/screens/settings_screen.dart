@@ -1,7 +1,4 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/clearance_store.dart';
@@ -223,29 +220,6 @@ class _SettingsBody extends ConsumerWidget {
         ),
         const _SectionHeader('Cloudflare clearance'),
         const _ClearanceStatusTile(),
-        const _SectionHeader('Storage'),
-        ListTile(
-          leading: const Icon(Icons.folder_outlined),
-          title: const Text('Download location'),
-          // Read-only display (this value comes from the config file); the
-          // repository reads it once at startup, so say so instead of
-          // looking like a tappable picker (swarm D3-16/A4-11).
-          subtitle: Text(
-            config.outputDir.isEmpty
-                ? 'Default app storage (no permission needed)'
-                : '${config.outputDir} · applies on next app restart',
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        const _SectionHeader('Diagnostics'),
-        ListTile(
-          key: const ValueKey('settings-config-dump'),
-          leading: const Icon(Icons.data_object),
-          title: const Text('Config snapshot'),
-          subtitle: const Text('Copy the redacted current config'),
-          onTap: () => _copyConfig(context),
-        ),
         const _SectionHeader('About'),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -265,19 +239,6 @@ class _SettingsBody extends ConsumerWidget {
         const SizedBox(height: 24),
       ],
     );
-  }
-
-  Future<void> _copyConfig(BuildContext context) async {
-    // No secret-shaped fields exist in AppConfig anymore (swarm A4-07);
-    // the snapshot is safe to copy as-is.
-    final redacted = Map<String, dynamic>.from(config.toJson());
-    await Clipboard.setData(
-      ClipboardData(text: const JsonEncoder.withIndent('  ').convert(redacted)),
-    );
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Config copied to clipboard')));
   }
 }
 

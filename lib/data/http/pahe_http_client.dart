@@ -11,8 +11,6 @@ import '../repositories/cloudflare_repository.dart';
 import 'challenge_detection.dart';
 import 'pahe_transport.dart';
 
-export 'challenge_detection.dart' show kDefaultUserAgent, kTargetUrl;
-
 class RetryPolicy {
   const RetryPolicy({
     this.attempts = 5,

@@ -97,15 +97,4 @@ void main() {
     expect(newlyCompleted([restored, retrying], known), isEmpty);
     expect(newlyCompleted([restored, live], known), [live]);
   });
-
-  test('episodeDownloadKey is stable per rendition', () {
-    expect(
-      episodeDownloadKey('anime', 12, AudioVariant.dub),
-      episodeDownloadKey('anime', 12, AudioVariant.dub),
-    );
-    expect(
-      episodeDownloadKey('anime', 12, AudioVariant.dub),
-      isNot(episodeDownloadKey('anime', 12, AudioVariant.sub)),
-    );
-  });
 }

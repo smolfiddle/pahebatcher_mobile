@@ -262,17 +262,6 @@ class SegmentStore {
     return pending;
   }
 
-  Future<void> removeSegment(int index) async {
-    final file = segmentFile(index);
-    if (await file.exists()) {
-      await file.delete();
-    }
-    final temp = tempSegmentFile(index);
-    if (await temp.exists()) {
-      await temp.delete();
-    }
-  }
-
   /// Segment files in index order, for file-based remux (swarm C1-06) so
   /// assembly never materializes the whole episode on the main isolate.
   List<File> segmentFiles(int totalSegments) =>

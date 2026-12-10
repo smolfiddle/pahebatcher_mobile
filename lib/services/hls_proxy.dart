@@ -24,7 +24,6 @@ class HlsFetchException implements Exception {
   final int status;
   final String? message;
 
-  bool get isClientError => status >= 400 && status < 500;
   bool get isTokenExpired => status == 403 || status == 401;
 
   @override

@@ -79,12 +79,6 @@ class AnimeDetail {
 
   bool get hasMorePages => currentPage < lastPage;
 
-  List<int> get episodeNumbers {
-    final numbers = releases.map((release) => release.number).toSet().toList()
-      ..sort();
-    return numbers;
-  }
-
   List<AudioVariant> get availableAudio {
     final variants = releases.map((release) => release.audio).toSet().toList();
     variants.sort((a, b) => a.index.compareTo(b.index));

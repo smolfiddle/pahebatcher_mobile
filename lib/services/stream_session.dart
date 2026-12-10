@@ -18,7 +18,6 @@ class StreamSession {
   final HlsProxyServer proxy;
   final AnimePaheRepository repository;
 
-  Uri? _localUri;
   StreamInfo? _stream;
 
   final _state = StreamController<StreamInfo?>.broadcast();
@@ -34,7 +33,6 @@ class StreamSession {
   Stream<StreamInfo?> watch() => _state.stream;
 
   StreamInfo? get current => _stream;
-  Uri? get localUri => _localUri;
   bool get isActive => _stream != null;
 
   /// Starts (or replaces) the active stream. A previous stream is stopped
@@ -62,12 +60,10 @@ class StreamSession {
     );
     try {
       final local = await proxy.start(stream);
-      _localUri = local;
       _state.add(stream);
       return local;
     } catch (_) {
       _stream = null;
-      _localUri = null;
       proxy.resolver = null;
       _state.add(null);
       rethrow;
@@ -95,7 +91,6 @@ class StreamSession {
     proxy.resolver = null;
     if (_stream == null) return;
     _stream = null;
-    _localUri = null;
     _state.add(null);
   }
 

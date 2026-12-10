@@ -127,10 +127,12 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('long press adds a series to the watchlist', (tester) async {
+  // 2026-12-10 debloat: search-card long-press toggle removed (duplicate
+  // of the visible bookmark button); the button is the one affordance.
+  testWidgets('bookmark button adds a series to the watchlist', (tester) async {
     await pumpSearch(tester);
 
-    await tester.longPress(find.byKey(const ValueKey('anime-card-anime-1')));
+    await tester.tap(find.byKey(const ValueKey('watchlist-button-anime-1')));
     await tester.pumpAndSettle();
 
     expect(find.text('Added to Watchlist'), findsOneWidget);
